@@ -593,6 +593,11 @@ function getAIThreatReduction(player, cardIndex) {
     return tenpaiBefore.length - tenpaiAfter.length;
 }
 
+// AI 自己面前的牌被迫要棄／讓出時的「損失」：越小越該先棄。保護自己累積中的 13 號牌，並盡量保住叫糊
+function aiOwnLossCost(pl, index) {
+    const c = pl.front[index];
+    return (isHold3(c) ? 100 + (c.turns || 0) * 20 : 0) + getAIThreatReduction(pl, index) * 10 + (c.v || 0) * 0.1 + rand() * 0.01;
+}
 function getAIStrategicFrontCard(target) {
     return target.front
         .map((card, index) => ({
@@ -1337,7 +1342,7 @@ function extremeDiscard(src, mode, from, only) { // only：限定受影響的玩
             continue;
         }
         if (pl.isAI) {
-            const sel = ext.map(o => ({ ...o, threat: getAIThreatReduction(pl, o.index) })).sort((x, y) => y.threat - x.threat || rand() - 0.5)[0];
+            const sel = ext.map(o => ({ ...o, cost: aiOwnLossCost(pl, o.index) })).sort((x, y) => x.cost - y.cost)[0];
             if (discardFront(pl, sel.index, `${pl.name} 因【${src.n}】效果棄掉`, resume)) return true;
             continue;
         }
@@ -1384,7 +1389,8 @@ function trollSteal(p) {
         const t = state.players[o.playerId], c = t.front[o.index];
         p.front.push(c);
         let gain; try { gain = getTenpaiInfo(p).length - base; } finally { p.front.pop(); }
-        return { o, sc: gain * 30 + getAIThreatReduction(t, o.index) * 10 + (c.v || 0) * 0.3 + rand() * 0.1 };
+        const h3 = isHold3(c) && p.bindTo !== t.id ? 25 + (c.turns || 0) * 15 : 0; // 搶走對手累積中的 13 號牌
+        return { o, sc: gain * 30 + getAIThreatReduction(t, o.index) * 10 + h3 + (c.v || 0) * 0.3 + rand() * 0.1 };
     }).sort((x, y) => y.sc - x.sc)[0].o;
     const t = state.players[best.playerId], moved = t.front.splice(best.index, 1)[0];
     p.front.push(moved); resetHold(moved, p.id);
@@ -1445,7 +1451,9 @@ function aiPickDiscardPair(p, card, mode, pool) {
         const cnt = t.front.filter(c => c.uid !== card.uid && colorFn(c) && !yamaProtects(t, c) && !isUndiscardable(c)).length;
         if (cnt === 0) return t.id === p.id ? 0 : -1;
         if (t.id === p.id || p.bindTo === t.id) return -10;
-        return 10 + (isDark() ? 0 : getTenpaiInfo(t).length * 8) + getPlayerTotalScore(t) * 0.1 + cnt + rand();
+        const cands = t.front.filter(c => c.uid !== card.uid && colorFn(c) && !yamaProtects(t, c) && !isUndiscardable(c));
+        const forced = cands.length > 0 && cands.every(isHold3) ? 30 + Math.max(...cands.map(c => c.turns || 0)) * 10 : 0; // 只剩 13 號牌可棄＝被迫棄掉
+        return 10 + forced + (isDark() ? 0 : getTenpaiInfo(t).length * 8) + getPlayerTotalScore(t) * 0.1 + cnt + rand();
     };
     return pool.map(t => ({ t, s: score(t) })).sort((a, b) => b.s - a.s).slice(0, 2).map(x => x.t);
 }
@@ -1460,7 +1468,7 @@ function topCards(n) { return state.deck.slice(-n).reverse(); }
 function putBackTop(cardsTopFirst) { state.deck.push(...cardsTopFirst.slice().reverse()); }
 // 牛頭馬面／大天狗：從牌堆找出指定牌，代替目前手牌；原手牌進入棄牌堆（多張手牌時換點數最低的非小丑牌）
 function fetchFromDeckToHand(p, targetId, srcName) {
-    const tn = CARD_DEFS.find(d => d.id === targetId).n;
+    const td = CARD_DEFS.find(d => d.id === targetId), tn = td ? td.n : targetId; // 該牌不在本局牌組時也不會出錯
     const idx = state.deck.findIndex(c => c.id === targetId);
     if (idx < 0) { log(`🔎 ${p.name} 的【${srcName}】在牌堆找不到【${tn}】，效果不發動。`, 'sys'); return false; }
     const found = state.deck.splice(idx, 1)[0];
