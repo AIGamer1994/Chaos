@@ -1,0 +1,1807 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>群魔 Chaos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- 牌桌 A–F 區介面設定（複製自狼月 theme.js，另加 UI.CH 群魔專用樣式）：改外觀請編輯 chaos-theme.js -->
+    <script src="chaos-theme.js"></script>
+    <!-- 群魔規則引擎（純規則，無畫面）：改規則請編輯 chaos-engine.js -->
+    <script src="chaos-engine.js"></script>
+    <style>
+        * { -webkit-touch-callout: none !important; -webkit-user-select: none !important; user-select: none !important; touch-action: manipulation; }
+        .scrollbar-none::-webkit-scrollbar { display: none; }
+        .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+        html, body, #root { height: 100%; margin: 0; background: #020617; }
+        /* 開局洗牌：牌背上下錯動 */
+        @keyframes chaos-shuffle {
+            0%, 100% { transform: translate(0,0) rotate(0deg); }
+            25% { transform: translate(4px,-6px) rotate(4deg); }
+            50% { transform: translate(-5px,3px) rotate(-5deg); }
+            75% { transform: translate(3px,5px) rotate(3deg); }
+        }
+        .chaos-shuffle-card {
+            position: absolute;
+            width: 52px; height: 70px;
+            border-radius: 4px;
+            box-shadow: 0 2px 8px rgba(0,0,0,.55);
+            animation: chaos-shuffle 0.28s ease-in-out infinite;
+        }
+        @keyframes chaos-deal-fly {
+            0% { opacity: 1; transform: translate(0,0) scale(1) rotate(0deg); }
+            100% { opacity: 0.15; transform: translate(var(--dx), var(--dy)) scale(0.55) rotate(var(--rot)); }
+        }
+        .chaos-deal-card {
+            position: absolute;
+            width: 48px; height: 64px;
+            border-radius: 3px;
+            box-shadow: 0 2px 10px rgba(0,0,0,.6);
+            animation: chaos-deal-fly 0.55s cubic-bezier(.2,.8,.25,1) forwards;
+            pointer-events: none;
+            z-index: 220;
+        }
+        @keyframes chaos-intro-fade {
+            from { opacity: 1; } to { opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script type="text/babel">
+const { useState, useEffect, useLayoutEffect, useRef, useContext } = React;
+const PeekCtx = React.createContext(null); // 任何彈窗中的牌都可點開看詳情
+const E = window.ChaosEngine;
+const VERSION = '群魔 v0.1.0';
+const STAGE_W = 405, STAGE_H = 720;
+const HUMAN = 0;
+const NAMES = ['你', '青鸞', '白澤', '玄武', '朱雀', '麒麟'];
+const GRADS = ['from-emerald-400 to-teal-600', 'from-sky-400 to-blue-600', 'from-rose-400 to-red-600', 'from-amber-300 to-orange-600', 'from-violet-400 to-purple-600', 'from-pink-400 to-fuchsia-600'];
+const GUIDE = {};
+Object.values(E.CARD_GUIDE).forEach(g => { GUIDE[g.id] = g; });
+const GUIDE_BY_NAME = {};
+Object.values(E.CARD_GUIDE).forEach(g => { GUIDE_BY_NAME[g.n] = g; });
+const sym = c => (c && E.SUIT_SYMBOLS[c.suit]) || '';
+const suitCls = c => (c.suit === 'heart' || c.suit === 'diamond' || c.id === 'RED_JOKER') ? UI.CH.red
+    : (c.suit === 'spade' || c.suit === 'club' || c.id === 'BLUE_JOKER') ? UI.CH.blue : UI.CH.neutral;
+const isJoker = c => c.id === 'RED_JOKER' || c.id === 'BLUE_JOKER';
+const targetable = p => p.hand.filter(c => !isJoker(c));
+const frontSum = p => p.front.reduce((s, c) => s + (c.v || 0), 0);
+
+// 花色用 SVG 繪製（比文字符號容易精準置中）：數字疊在它正中央
+const SUIT_PATH = {
+    heart: 'M50 92 C20 68 5 50 5 31 C5 16 16 7 28 7 C38 7 46 13 50 21 C54 13 62 7 72 7 C84 7 95 16 95 31 C95 50 80 68 50 92 Z',
+    diamond: 'M50 3 L90 50 L50 97 L10 50 Z',
+    spade: 'M50 4 C50 4 94 34 94 60 C94 75 83 84 71 84 C63 84 56 80 53 74 C54 83 58 90 66 96 L34 96 C42 90 46 83 47 74 C44 80 37 84 29 84 C17 84 6 75 6 60 C6 34 50 4 50 4 Z',
+    club: 'M50 6 A22 22 0 1 1 50 50 A22 22 0 1 1 50 6 Z M27 40 A22 22 0 1 1 27 84 A22 22 0 1 1 27 40 Z M73 40 A22 22 0 1 1 73 84 A22 22 0 1 1 73 40 Z M50 50 C50 76 46 88 34 96 L66 96 C54 88 50 76 50 50 Z',
+    star: 'M50 4 L61 38 L96 38 L67 59 L78 94 L50 73 L22 94 L33 59 L4 38 L39 38 Z'
+};
+function SuitIcon({ c, className }) {
+    return <svg className={className} viewBox="0 0 100 100" fill="currentColor" aria-hidden="true"><path d={SUIT_PATH[c.suit] || SUIT_PATH.star} /></svg>;
+}
+
+// 統一牌面模組（基準 130×173，手牌／縮圖／放大只改 scale）
+const CARD_FACE_W = 130, CARD_FACE_H = 173;
+function UnifiedCardFace({ c, scale = 1, className = '', style = {}, selected = false }) {
+    const card = c && (c.id || c.n) ? c : { n: '?', v: 0 };
+    const resolved = typeof resolveCardForZoom === 'function' ? resolveCardForZoom(card) : card;
+    const gd = (GUIDE[resolved.id] || GUIDE_BY_NAME[resolved.n] || {});
+    const desc = gd.effect || gd.victory || '';
+    const vStr = String(resolved.v != null ? resolved.v : '');
+    const two = vStr.length > 1;
+    const iconCard = isJoker(resolved) ? { ...resolved, suit: 'star' } : resolved;
+    const w = CARD_FACE_W * scale, h = CARD_FACE_H * scale;
+    return (
+        <div className={'relative shrink-0 ' + className} style={{ width: w, height: h, ...style }}>
+            <div className={'hand-card card-bg ' + cardSkinClass(resolved) + (selected ? ' selected' : '') + ' relative bg-slate-900 pointer-events-none'}
+                style={{ width: CARD_FACE_W, height: CARD_FACE_H, transform: 'scale(' + scale + ')', transformOrigin: 'top left', overflow: 'hidden', backgroundSize: '100% 100%' }}>
+                <div className={UI.F.f40}>
+                    {(iconCard.suit || isJoker(resolved)) ? (
+                        <SuitIcon c={iconCard} className={'cd-s ' + suitCls(resolved) + (two ? ' two' : '')} />
+                    ) : null}
+                    <span className={UI.F.f41({ isSelected: selected }) + (two ? ' two' : '')}>{resolved.v}</span>
+                </div>
+                <div className={UI.F.f45}>{resolved.n}</div>
+                <div className={UI.F.f44} style={{ top: '70%', height: '26%' }}>
+                    <div className="w-full h-full text-center text-slate-200 [text-shadow:0_1px_3px_rgba(0,0,0,.9)] flex items-center justify-center"
+                        style={{ fontSize: desc.length > 32 ? 6.5 : desc.length > 24 ? 7.5 : 8, lineHeight: 1.2, overflow: 'hidden' }}>{desc}</div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function bindLongPress(onLong, onShort, ms = 450) {
+    let t = null, fired = false;
+    return {
+        onPointerDown: e => {
+            fired = false;
+            if (e.button != null && e.button !== 0) return;
+            t = setTimeout(() => { fired = true; onLong && onLong(e); }, ms);
+        },
+        onPointerUp: e => {
+            if (t) clearTimeout(t); t = null;
+            if (!fired && onShort) onShort(e);
+        },
+        onPointerLeave: () => { if (t) clearTimeout(t); t = null; },
+        onPointerCancel: () => { if (t) clearTimeout(t); t = null; },
+        onContextMenu: e => { e.preventDefault(); },
+    };
+}
+
+// 依「花式 → 數值 → 牌名」顯示（叫糊列表、規則列用；無花式則略過）
+function cardLabelParts(nameOrCard) {
+    if (nameOrCard && typeof nameOrCard === 'object') {
+        const c = nameOrCard;
+        const suit = isJoker(c) ? <span className={suitCls(c)}>✦</span> : (sym(c) ? <span className={suitCls(c)}>{sym(c)}</span> : null);
+        return { suit, v: c.v, n: c.n };
+    }
+    const name = nameOrCard;
+    const gd = GUIDE_BY_NAME[name] || {};
+    const d = E.CARD_DEFS.find(x => x.n === name || x.id === gd.id);
+    if (!d) {
+        if (name === '紅小丑') return { suit: <span className={UI.CH.red}>✦</span>, v: 0, n: name };
+        if (name === '藍小丑') return { suit: <span className={UI.CH.blue}>✦</span>, v: 0, n: name };
+        if (['月亮', '南瓜', '鮮血'].includes(name)) return { suit: <span className="text-slate-500">道具</span>, v: null, n: name };
+        return { suit: null, v: null, n: name };
+    }
+    if (d.id === 'ZOMBIE' || d.id === 'SKELETON') {
+        return { suit: <><span className={UI.CH.blue}>♠♣</span><span className={UI.CH.red}>♥♦</span></>, v: d.v, n: name };
+    }
+    return { suit: <span className={suitCls(d)}>{sym(d)}</span>, v: d.v, n: name };
+}
+function CardLabel({ name, card, className }) {
+    const p = cardLabelParts(card || name);
+    return (
+        <span className={className || 'inline-flex items-center gap-0.5'}>
+            {p.suit && <span className="shrink-0">{p.suit}</span>}
+            {p.v != null && <span className="gothic-num shrink-0">{p.v}</span>}
+            <span className="min-w-0">{p.n}</span>
+        </span>
+    );
+}
+function Chip({ c, onClick, hl }) {
+    const peek = useContext(PeekCtx);
+    const cls = UI.CH.chip + (hl ? ' ' + UI.CH.chipHl : '');
+    const body = ( // 花式 → 數值 → 牌名
+        <>
+            <span className={suitCls(c)}>{sym(c) || (isJoker(c) ? '✦' : '')}</span>
+            <span className={'gothic-num ' + UI.CH.chipNum}>{c.v}</span>
+            <span className={UI.CH.chipName}>{c.n}</span>
+            {E.holdProgress(c) && <span className="text-[9px] text-amber-300 ml-0.5">⏳{E.holdProgress(c)}</span>}
+        </>
+    );
+    return (
+        <button type="button" className={cls} {...bindLongPress(() => peek && peek(c), onClick || null)}>{body}</button>
+    );
+}
+// 小牌（與面前區同款 cards.jpg 牌面；back = 牌背 cardb.jpg）：用於暗牌／備用牌／棄牌堆／效果選牌
+function SmallCard({ c, back, onClick, label, hl, sub }) {
+    const peek = useContext(PeekCtx);
+    if (!back && !sub && c && E.holdProgress(c)) sub = '⏳' + E.holdProgress(c);
+    const sz = { width: 72, height: 96 };
+    if (back) return <button style={sz} onClick={onClick} className="card-back shrink-0 flex items-center justify-center text-amber-200/90 text-lg font-black shadow active:scale-95">{label || ''}</button>;
+    return (
+        <button style={{ ...sz, WebkitTouchCallout: 'none', userSelect: 'none' }} {...bindLongPress(() => peek && peek(c), onClick ? () => onClick() : () => peek && peek(c))}
+            className={'front-card-bg bg-slate-900 shrink-0 shadow flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 active:scale-95 relative select-none' + (hl ? ' front-card-active' : '')}>
+            <span className={UI.E.e55}>{c.v}</span>
+            <span className={'text-2xl ' + suitCls(c)}>{sym(c) || '✦'}</span>
+            <span className={UI.E.e57}>{c.n}</span>
+            {sub && <span className="absolute bottom-0.5 left-0 right-0 text-center text-[8px] font-black text-emerald-300 leading-none px-0.5 truncate">{sub}</span>}
+        </button>
+    );
+}
+// 對手面前區：cards.jpg 牌面疊放；前面的牌只露出上方摺疊條（數字＋花式＋牌名），最後一張完整顯示
+function OppFront({ cards, cs }) {
+    const peek = useContext(PeekCtx);
+    const n = cards.length;
+    if (!n) return <span className={UI.CH.oppEmpty}>—</span>;
+    const step = n <= 1 ? 0 : Math.max(11, Math.min(17, Math.floor(54 / (n - 1))));
+    return (
+        <div className="relative w-full max-w-[72px] mx-auto" style={{ height: (n - 1) * step + 96 }}>
+            {cards.map((c, i) => {
+                const last = i === n - 1, hl = cs.has(c.uid) ? ' front-card-active' : '';
+                if (last) return (
+                    <button key={c.uid || i} data-uid={c.uid} {...bindLongPress(() => peek && peek(c), null)} style={{ top: i * step, height: 96, zIndex: i }}
+                        className={'absolute left-0 w-full front-card-bg bg-slate-900 shadow flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 active:scale-95' + hl}>
+                        <span className={UI.E.e55}>{c.v}</span>
+                        <span className={'text-2xl ' + suitCls(c)}>{sym(c) || '✦'}</span>
+                        <span className={UI.E.e57}>{c.n}</span>
+                        {E.holdProgress(c) && <span className="absolute bottom-0.5 left-0 right-0 text-center text-[9px] font-black text-amber-300 leading-none">⏳{E.holdProgress(c)}</span>}
+                    </button>
+                );
+                return (
+                    <button key={c.uid || i} data-uid={c.uid} {...bindLongPress(() => peek && peek(c), null)} style={{ top: i * step, height: step + 3, zIndex: i }}
+                        className={'absolute left-0 w-full front-card-top bg-slate-900 shadow flex items-center overflow-hidden active:scale-95' + hl}>
+                        <span className="shrink-0 flex items-center gap-[2px] gothic-num font-black text-amber-300 text-[10px] leading-none pl-[15px]"><span className={'text-[9px] ' + suitCls(c)}>{sym(c) || '✦'}</span>{c.v}</span>
+                        <span className={'flex-1 min-w-0 text-left font-black text-amber-100 leading-none whitespace-nowrap overflow-hidden pl-[2px] pr-[12px] ' + (c.n.length >= 4 ? 'text-[7px] tracking-[-0.4px]' : c.n.length === 3 ? 'text-[8px]' : 'text-[9px]')}>{c.n}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+const BackCtx = React.createContext(null); // 選擇彈窗的「返回上一步」
+function Modal({ title, onClose, children }) {
+    const back = useContext(BackCtx);
+    return (
+        <div className={UI.CH.m01} onClick={onClose}>
+            <div className={UI.CH.m02} onClick={e => e.stopPropagation()}>
+                {title && <div className={UI.CH.m03}>{title}</div>}
+                {children}
+                {back && !onClose && <button className={UI.CH.btnGhost + ' mt-2 w-full'} onClick={back}>↩ 返回上一步</button>}
+                {onClose && <button className={UI.CH.btnGhost + ' mt-2 w-full'} onClick={onClose}>關閉</button>}
+            </div>
+        </div>
+    );
+}
+// 手牌同款底圖（card.jpg／特殊角色圖）；用於詳情放大檢視
+function cardSkinClass(c) {
+    if (!c) return '';
+    const id = c.id, n = c.n;
+    if (id === 'WEREWOLF' || n === '狼人') return 'card-bg-wolf';
+    if (id === 'VAMPIRE' || n === '吸血鬼') return 'card-bg-vamp';
+    if (id === 'WITCH' || n === '女巫') return 'card-bg-witch';
+    if (id === 'FRANKENSTEIN' || n === '科學怪人') return 'card-bg-frank';
+    return '';
+}
+function resolveCardForZoom(cOrName) {
+    if (cOrName && typeof cOrName === 'object' && (cOrName.id || cOrName.n)) {
+        const c = { ...cOrName };
+        if (!c.id && c.n) c.id = (GUIDE_BY_NAME[c.n] || {}).id;
+        if (c.suit == null && c.id) {
+            const d = E.CARD_DEFS.find(x => x.id === c.id);
+            if (d && d.suit) c.suit = d.suit;
+        }
+        if (c.v == null && c.id) {
+            const d = E.CARD_DEFS.find(x => x.id === c.id);
+            if (d) c.v = d.v;
+            else if (E.SPECIALS && Object.values(E.SPECIALS).some(s => s.id === c.id)) c.v = 0;
+        }
+        return c;
+    }
+    const name = cOrName;
+    const gd = GUIDE_BY_NAME[name] || {};
+    const d = E.CARD_DEFS.find(x => x.n === name || x.id === gd.id);
+    if (d) return { ...d, n: d.n };
+    if (name === '紅小丑') return { id: 'RED_JOKER', n: '紅小丑', v: 0 };
+    if (name === '藍小丑') return { id: 'BLUE_JOKER', n: '藍小丑', v: 0 };
+    if (['月亮', '南瓜', '鮮血'].includes(name)) {
+        const id = name === '月亮' ? 'MOON' : name === '南瓜' ? 'PUMPKIN' : 'BLOOD';
+        return { id, n: name, v: 0 };
+    }
+    return { id: gd.id, n: name, v: 0 };
+}
+function ZoomCard({ c }) {
+    return <UnifiedCardFace c={c} scale={240 / CARD_FACE_W} className="mx-auto shadow-2xl" />;
+}
+function CardDetail({ c, after, onClose }) {
+    const card = resolveCardForZoom(c);
+    const gd = GUIDE[card.id] || GUIDE_BY_NAME[card.n] || {};
+    const isMulti = card.id === 'ZOMBIE' || card.id === 'SKELETON';
+    const title = isMulti
+        ? `♠♣♥♦ ${card.v} ${card.n}`
+        : `${sym(card) || (isJoker(card) ? '✦' : '')} ${card.v} ${card.n}`.replace(/^\s+/, '');
+    return (
+        <Modal title={title} onClose={onClose}>
+            <div className="flex justify-center my-2"><ZoomCard c={card} /></div>
+            {gd.victory && <div className={UI.CH.m04}><b className="text-amber-300">勝利條件：</b>{gd.victory}</div>}
+            {gd.effect && <div className={UI.CH.m04}><b className="text-fuchsia-300">效果：</b>{gd.effect}</div>}
+            {after && after.length > 0 && (
+                <div className={UI.CH.tenpaiText}>
+                    打出後會額外叫糊：
+                    {after.map((n, i) => <span key={n}>{i > 0 && '、'}<span className={UI.CH.tenpaiName}><CardLabel name={n} /></span></span>)}
+                </div>
+            )}
+        </Modal>
+    );
+}
+function GuideModal({ name, onClose }) {
+    const gd = GUIDE_BY_NAME[name] || {};
+    const card = resolveCardForZoom(name);
+    return (
+        <Modal title={<CardLabel name={name} className="inline-flex items-center gap-1" />} onClose={onClose}>
+            <div className="flex justify-center my-2"><ZoomCard c={card} /></div>
+            {gd.victory && <div className={UI.CH.m04}><b className="text-amber-300">勝利條件：</b>{gd.victory}</div>}
+            {gd.effect && <div className={UI.CH.m04}><b className="text-fuchsia-300">效果：</b>{gd.effect}</div>}
+        </Modal>
+    );
+}
+function TenpaiNames({ names, onPick }) {
+    // 一行一張，不用頓號連接
+    return (
+        <span className="inline-flex flex-col items-start gap-0.5 align-top">
+            {names.map(n => (
+                <span key={n} className={UI.CH.tenpaiName + ' block'} onClick={() => onPick(n)}>
+                    <CardLabel name={n} />
+                </span>
+            ))}
+        </span>
+    );
+}
+function NumPad({ g, picks, onPick }) { // 1–13 只顯示一次；picks 為已選順序（第 1 個、第 2 個）；每格列出尚未出現的牌
+    const left = E.unplayedCards(g, g.players[HUMAN]);
+    return (
+        <div className="grid grid-cols-4 gap-1.5 my-2">
+            {Array.from({ length: 13 }, (_, k) => k + 1).map(i => {
+                const names = left.filter(o => o.value === i);
+                const order = picks.indexOf(i);
+                const on = order >= 0;
+                return (
+                    <button key={i} onClick={() => onPick(i)}
+                        className={`relative min-h-[52px] rounded-md border px-1 py-1 flex flex-col items-center justify-center active:scale-95 ${on ? 'bg-amber-500 border-amber-200 text-slate-950' : 'bg-slate-800/90 border-slate-600 text-slate-200'} ${names.length === 0 && !on ? 'opacity-45' : ''}`}>
+                        {on && <span className="absolute top-0.5 right-1 text-[9px] font-black text-slate-950 bg-white/80 rounded-full w-[14px] h-[14px] leading-[14px] text-center">{order + 1}</span>}
+                        <span className="gothic-num text-[15px] font-black leading-none">{i}</span>
+                        <span className={`mt-0.5 text-[8.5px] leading-tight text-center ${on ? 'text-slate-900' : 'text-slate-400'}`}>{names.length ? names.map(o => o.name + (o.count > 1 ? '×' + o.count : '')).join('、') : '—'}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+// 點數選擇：第 1 下 = 第一個數值，第 2 下 = 第二個數值；再點已選的數值＝取消；已選滿 2 個再點＝重新開始
+const nextPicks = (picks, v) => picks.includes(v) ? picks.filter(x => x !== v) : picks.length >= 2 ? [v] : [...picks, v];
+function PlayerBtns({ g, ids, onPick }) {
+    return (
+        <div className={UI.CH.m05}>
+            {ids.map(id => <button key={id} className={UI.CH.btnTarget} onClick={() => onPick(id)}>{g.players[id].name}</button>)}
+        </div>
+    );
+}
+function FrontPicker({ g, entries, onPick, previewAdd }) { // entries: [{playerId, index}]；previewAdd＝選中後會放到自己面前，可預覽叫糊綠框
+    const me = g.players[HUMAN];
+    const ids = [...new Set(entries.map(e => e.playerId))];
+    return (
+        <div>
+            {ids.map(pid => (
+                <div key={pid}>
+                    <div className={UI.CH.sectionTitle}>{g.players[pid].name} 面前</div>
+                    <div className={UI.CH.m05 + ' !flex-wrap'}>
+                        {entries.filter(e => e.playerId === pid).map(e => {
+                            const c = g.players[pid].front[e.index];
+                            const extra = previewAdd ? E.tenpaiIfAddFront(g, me, c) : [];
+                            const hl = extra.length > 0;
+                            return (
+                                <div key={e.index} className="flex flex-col items-center gap-0.5">
+                                    <SmallCard c={c} hl={hl} onClick={() => onPick(pid, e.index)}
+                                        sub={hl ? '叫糊+' + extra.length : null} />
+                                    {hl && <span className="text-[8px] text-emerald-300 max-w-[72px] text-center leading-tight">{extra.map(n => cardLabelParts(n).n).join('、')}</span>}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+function UnplayedHint({ g }) { // 尚未公開的牌（扣除棄牌、所有面前牌及你的手牌）
+    const list = E.unplayedCards(g, g.players[HUMAN]);
+    const peek = useContext(PeekCtx);
+    return (
+        <div className="rounded-md bg-slate-800/80 border border-slate-600/60 p-1.5 my-1.5">
+            <div className="text-[10px] font-black text-amber-300">尚未公開的牌（扣除棄牌、面前牌及你的手牌）</div>
+            <div className="flex flex-wrap gap-[3px] mt-1">
+                {list.length === 0 ? <span className={UI.CH.oppEmpty}>沒有可列出的牌</span>
+                    : list.map(o => {
+                        const parts = cardLabelParts(o.name);
+                        return (
+                            <button key={o.name + o.value} onClick={() => peek && peek({ id: (GUIDE_BY_NAME[o.name] || {}).id, n: o.name, v: o.value })}
+                                className="text-[9px] leading-none rounded border border-slate-600/70 bg-slate-900/85 px-1 py-[3px] text-amber-200 active:scale-95 inline-flex items-center gap-0.5">
+                                {parts.suit}<span className="gothic-num">{parts.v}</span>{parts.n}<span className="text-slate-400">×{o.count}</span>
+                            </button>
+                        );
+                    })}
+            </div>
+        </div>
+    );
+}
+function SkeletonDialog({ g, pr, ans }) {
+    const [t, setT] = useState(pr.targets[0]);
+    const [picks, setPicks] = useState([]);
+    return (
+        <Modal title="骷髏的猜測">
+            <div className={UI.CH.m04}>選一位玩家，依序點選兩個手牌點數 (1–13，格內是尚未出現的牌)；任一猜中其非小丑手牌，就把該牌搶到自己面前。對方只有小丑時效果不觸發。</div>
+            <PlayerBtns g={g} ids={pr.targets} onPick={setT} />
+            <div className={UI.CH.m04}>目標：<b className="text-sky-300">{g.players[t].name}</b>　第一個：<b className="text-amber-300">{picks[0] ?? '—'}</b>　第二個：<b className="text-amber-300">{picks[1] ?? '—'}</b></div>
+            <NumPad g={g} picks={picks} onPick={v => setPicks(p => nextPicks(p, v))} />
+            <button className={UI.CH.btn + ' w-full'} disabled={picks.length < 2} onClick={() => ans({ targetId: t, guesses: [picks[0], picks[1]] })}>確定</button>
+        </Modal>
+    );
+}
+function HellLordDialog({ g, pr, ans }) {
+    const [t1, setT1] = useState(pr.targets[0]);
+    const [t2, setT2] = useState(pr.targets[1]);
+    const [n1, setN1] = useState(null);
+    const [n2, setN2] = useState(null);
+    const ok = t1 !== t2 && n1 !== null && n2 !== null;
+    return (
+        <Modal title={pr.cardId === 'KUCHISAKE' ? '裂口女的猜測' : '地獄領主的猜測'}>
+            <div className={UI.CH.m04}>選兩位不同玩家（有手牌且未免疫），各猜一次手牌點數 (1–13，格內是尚未出現的牌){pr.canWin ? '；兩次都猜中即獲勝。' : '。'}{pr.cardId === 'KUCHISAKE' ? '猜中的牌之後可選擇是否放到自己面前。' : ''}對方只有小丑時該次不觸發。</div>
+            <div className={UI.CH.sectionTitle}>第一位</div>
+            <PlayerBtns g={g} ids={pr.targets} onPick={setT1} />
+            <div className={UI.CH.m04}>{g.players[t1].name}：<b className="text-amber-300">{n1 ?? '—'}</b></div>
+            <NumPad g={g} picks={n1 === null ? [] : [n1]} onPick={v => setN1(v)} />
+            <div className={UI.CH.sectionTitle}>第二位</div>
+            <PlayerBtns g={g} ids={pr.targets} onPick={setT2} />
+            <div className={UI.CH.m04}>{g.players[t2].name}：<b className="text-amber-300">{n2 ?? '—'}</b></div>
+            <NumPad g={g} picks={n2 === null ? [] : [n2]} onPick={v => setN2(v)} />
+            {t1 === t2 && <div className={UI.CH.toast}>兩次必須選不同玩家</div>}
+            <button className={UI.CH.btn + ' w-full'} disabled={!ok} onClick={() => ans({ guesses: [{ targetId: t1, value: n1 }, { targetId: t2, value: n2 }] })}>確定</button>
+        </Modal>
+    );
+}
+function KuchisakePlaceDialog({ g, pr, ans }) {
+    const [sel, setSel] = useState(pr.hits.map(h => h.card.uid));
+    const toggle = u => setSel(s => s.includes(u) ? s.filter(x => x !== u) : [...s, u]);
+    return (
+        <Modal title="裂口女：放置猜中的牌">
+            <div className={UI.CH.m04}>可選擇把猜中的牌放到自己面前（被猜中的玩家會抽牌補回）。點選要放置的牌，不選＝不放置。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                {pr.hits.map(h => (
+                    <div key={h.card.uid} className="text-center">
+                        <div className={UI.CH.m04}>{g.players[h.targetId].name}</div>
+                        <SmallCard c={h.card} hl={sel.includes(h.card.uid)} onClick={() => toggle(h.card.uid)} />
+                    </div>
+                ))}
+            </div>
+            <button className={UI.CH.btn + ' w-full mt-2'} onClick={() => ans({ take: sel })}>{sel.length ? `放置 ${sel.length} 張` : '都不放置'}</button>
+        </Modal>
+    );
+}
+function SandwormSwapDialog({ g, pr, ans }) {
+    const me = g.players[HUMAN];
+    const own = targetable(me);
+    const [mi, setMi] = useState(0);
+    const [pick, setPick] = useState(null); // { tid, uid }
+    const mine = own[mi];
+    return (
+        <Modal title="沙蟲：查看並交換手牌">
+            <div className={UI.CH.m04}>你查看了所有人的手牌。選一張別人的手牌，與自己的手牌交換。</div>
+            {pr.targets.map(tid => (
+                <div key={tid}>
+                    <div className={UI.CH.sectionTitle}>{g.players[tid].name}</div>
+                    <div className={UI.CH.m05 + ' !flex-wrap'}>{g.players[tid].hand.map(c => <SmallCard key={c.uid} c={c} hl={pick && pick.uid === c.uid}
+                        onClick={isJoker(c) ? undefined : () => setPick({ tid, uid: c.uid })} />)}</div>
+                </div>
+            ))}
+            <div className={UI.CH.sectionTitle}>你的手牌{own.length > 1 ? '（選一張交出）' : ''}</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{me.hand.map(c => { const i = own.indexOf(c);
+                return <SmallCard key={c.uid} c={c} hl={i === mi && i >= 0} onClick={i >= 0 ? () => setMi(i) : undefined} />; })}</div>
+            <div className={UI.CH.m05}>
+                <button className={UI.CH.btn} disabled={!pick || !mine} onClick={() => ans({ targetId: pick.tid, cardUid: pick.uid, ownUid: mine.uid })}>交換</button>
+                <button className={UI.CH.btnGhost} onClick={() => ans({ skip: true })}>不交換</button>
+            </div>
+        </Modal>
+    );
+}
+function YakshaDialog({ g, pr, ans }) {
+    const [order, setOrder] = useState(pr.uids);
+    const byUid = {}; g.deck.forEach(c => { byUid[c.uid] = c; });
+    const move = (i, d) => { const o = order.slice(), j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; setOrder(o); };
+    return (
+        <Modal title="夜叉：重排牌庫頂">
+            <div className={UI.CH.m04}>牌庫頂的牌如下（最左邊＝最上面，最先被抽到）。用箭頭調整次序後確認放回。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{order.map((u, i) => (
+                <div key={u} className="flex flex-col items-center gap-1">
+                    <span className="text-[10px] text-slate-400">{i === 0 ? '牌庫頂' : '第 ' + (i + 1) + ' 張'}</span>
+                    {byUid[u] && <SmallCard c={byUid[u]} />}
+                    <div className="flex gap-1">
+                        <button className={UI.CH.btnGhost} disabled={i === 0} onClick={() => move(i, -1)}>←</button>
+                        <button className={UI.CH.btnGhost} disabled={i === order.length - 1} onClick={() => move(i, 1)}>→</button>
+                    </div>
+                </div>))}</div>
+            <div className={UI.CH.m05}><button className={UI.CH.btn} onClick={() => ans({ order })}>確認放回</button></div>
+        </Modal>
+    );
+}
+function QueenDialog({ g, pr, ans }) {
+    const [drop, setDrop] = useState([]);
+    const byUid = {}; g.deck.forEach(c => { byUid[c.uid] = c; });
+    const toggle = u => setDrop(drop.includes(u) ? drop.filter(x => x !== u) : [...drop, u]);
+    return (
+        <Modal title="將臣：查看牌庫頂">
+            <div className={UI.CH.m04}>點選要「棄掉」的牌（高亮＝棄掉），沒選的牌會依原次序放回牌庫頂。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{pr.uids.map((u, i) => (
+                <div key={u} className="flex flex-col items-center gap-1">
+                    <span className="text-[10px] text-slate-400">{i === 0 ? '牌庫頂' : '第 ' + (i + 1) + ' 張'}</span>
+                    {byUid[u] && <SmallCard c={byUid[u]} hl={drop.includes(u)} onClick={() => toggle(u)} />}
+                    <span className="text-[10px]">{drop.includes(u) ? '🗑️ 棄掉' : '↩ 放回'}</span>
+                </div>))}</div>
+            <div className={UI.CH.m05}><button className={UI.CH.btn} onClick={() => ans({ discard: drop })}>確認</button></div>
+        </Modal>
+    );
+}
+function AlienSwapDialog({ g, pr, ans }) {
+    const hand = g.players[pr.playerId].hand;
+    return (
+        <Modal title="外星人：查看牌堆頂">
+            <div className={UI.CH.m04}>{pr.canSwap ? '牌堆頂是這張牌。可選一張手牌與它交換（你的手牌會放到牌堆頂），或不交換。' : '牌堆頂是這張牌（事件／道具牌或你沒有手牌，無法交換）。'}</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                <div className="flex flex-col items-center gap-1"><span className="text-[10px] text-slate-400">牌堆頂</span><SmallCard c={pr.topCard} /></div>
+            </div>
+            {pr.canSwap && <>
+                <div className={UI.CH.m04}>點選要換出的手牌：</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{hand.map((c, i) => <SmallCard key={c.uid || i} c={c} onClick={() => ans({ handIndex: i })} />)}</div>
+            </>}
+            <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => ans({ skip: true })}>{pr.canSwap ? '不交換' : '確定'}</button>
+        </Modal>
+    );
+}
+function SlipEndDialog({ g, pr, ans }) {
+    const [sel, setSel] = useState(null); // { pid, index }
+    const dests = sel ? g.players.filter(x => x.id !== HUMAN && x.id !== sel.pid) : [];
+    return (
+        <Modal title="滑飄：回合結束前移牌">
+            <div className={UI.CH.m04}>{sel ? '選要移到哪位玩家面前（不能移到自己面前）。' : '選任意玩家面前的一張牌（受閻王保護的牌不能選）。'}</div>
+            {!sel && <FrontPicker g={g} entries={pr.options} onPick={(pid, index) => setSel({ pid, index })} />}
+            {sel && (<div>
+                <div className={UI.CH.m05}><SmallCard c={g.players[sel.pid].front[sel.index]} hl /></div>
+                <PlayerBtns g={g} ids={dests.map(d => d.id)} onPick={id => ans({ targetId: sel.pid, index: sel.index, destId: id })} />
+                <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => setSel(null)}>重選牌</button>
+            </div>)}
+            <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => ans({ skip: true })}>不移動</button>
+        </Modal>
+    );
+}
+function DeathSwapDialog({ g, pr, ans }) {
+    const me = g.players[HUMAN];
+    const [di, setDi] = useState(0);
+    const [hi, setHi] = useState(0);
+    return (
+        <Modal title={(pr.srcName || '閻王') + '：棄牌與手牌交換'}>
+            <div className={UI.CH.m04}>選棄牌堆一張與自己手牌一張交換。</div>
+            <div className={UI.CH.sectionTitle}>棄牌堆</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{g.discard.map((c, i) => <SmallCard key={i} c={c} hl={di === i} onClick={() => setDi(i)} />)}</div>
+            <div className={UI.CH.sectionTitle}>你的手牌</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{me.hand.map((c, i) => <SmallCard key={i} c={c} hl={hi === i} onClick={() => setHi(i)} />)}</div>
+            <div className={UI.CH.m05}>
+                <button className={UI.CH.btn} disabled={!g.discard[di] || !me.hand[hi]} onClick={() => ans({ discardIndex: di, handIndex: hi })}>交換</button>
+            </div>
+        </Modal>
+    );
+}
+function SlipSettleDialog({ g, pr, ans }) {
+    const me = g.players[HUMAN];
+    const others = g.players.filter(p => p.id !== HUMAN).map(p => p.id);
+    const [idx, setIdx] = useState(0);
+    const [tid, setTid] = useState(others[0]);
+    return (
+        <Modal title="滑飄：移牌後最低分獲勝">
+            <div className={UI.CH.m04}>最終比點改為<strong className="text-amber-300">最低分</strong>獲勝。可先把你面前一張牌移給其他玩家，或放棄移牌。</div>
+            <div className={UI.CH.sectionTitle}>你的面前（點選要移走的牌）</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>{me.front.map((c, i) => <SmallCard key={i} c={c} hl={idx === i} onClick={() => setIdx(i)} />)}</div>
+            <div className={UI.CH.sectionTitle}>移到哪位玩家</div>
+            <PlayerBtns g={g} ids={others} onPick={setTid} />
+            <div className={UI.CH.m05}>
+                <button className={UI.CH.btn} disabled={!me.front[idx] || tid == null} onClick={() => ans({ targetId: tid, index: idx })}>移動</button>
+                <button className={UI.CH.btnGhost} onClick={() => ans({ skip: true })}>放棄移動</button>
+            </div>
+        </Modal>
+    );
+}
+function DiscardPairDialog({ g, pr, ans }) {
+    const [picked, setPicked] = useState([]);
+    const cn = pr.mode === 'blue' ? '藍色' : '紅色';
+    const toggle = id => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : (p.length >= 2 ? [p[1], id] : [...p, id]));
+    return (
+        <Modal title={`【${pr.sourceName}】：選兩位玩家`}>
+            <div className={UI.CH.m04}>選兩位玩家（可選自己），每位各棄掉面前一張{cn}牌。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                {pr.targets.map(id => <button key={id} className={picked.includes(id) ? UI.CH.btn : UI.CH.btnTarget} onClick={() => toggle(id)}>{g.players[id].name}</button>)}
+            </div>
+            <div className={UI.CH.m05}>
+                <button className={UI.CH.btn} disabled={picked.length !== 2} onClick={() => ans({ targetIds: picked })}>確定</button>
+            </div>
+        </Modal>
+    );
+}
+function PromptDialog({ g, pr, dispatch }) {
+    const ans = o => dispatch({ type: 'answer', ...o });
+    const me = g.players[HUMAN];
+    switch (pr.type) {
+        case 'frankenstein':
+            return (<Modal title="科學怪人"><div className={UI.CH.m04}>回合結束。要棄掉面前的【科學怪人】來獲得額外回合嗎？</div>
+                <div className={UI.CH.m05}><button className={UI.CH.btn} onClick={() => ans({ discard: true })}>棄掉，額外回合</button><button className={UI.CH.btnGhost} onClick={() => ans({ discard: false })}>保留</button></div></Modal>);
+        case 'frankensteinCopy':
+            return (<Modal title="科學怪人（小丑複製）"><div className={UI.CH.m04}>是否發動科學怪人效果，獲得額外回合？</div>
+                <div className={UI.CH.m05}><button className={UI.CH.btn} onClick={() => ans({ take: true })}>發動</button><button className={UI.CH.btnGhost} onClick={() => ans({ take: false })}>不發動</button></div></Modal>);
+        case 'extremeDiscard':
+            return (<Modal title={`【${pr.sourceName}】：選一張棄掉`}><div className={UI.CH.m04}>{pr.mode === 'blue' ? '你面前有多張藍色牌' : pr.mode === 'red' ? '你面前有多張紅色牌' : '你面前有多張同值的' + (pr.mode === 'max' ? '最大' : '最小') + '牌'}，選一張棄掉。</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{pr.options.map(i => <SmallCard key={i} c={me.front[i]} onClick={() => ans({ index: i })} />)}</div></Modal>);
+        case 'compareTarget':
+            return (<Modal title={({ TROLL: '巨魔：比大', MUMMY: '木乃伊：比大', GHOST: '幽靈：比小' })[pr.cardId] || '比手牌'}><div className={UI.CH.m04}>選一位玩家與你比手牌，{(pr.cardId === 'TROLL' || pr.cardId === 'MUMMY') ? '小者輸' : '大者輸'}（輸家把手牌放到贏家面前並補抽 1 張）。</div>
+                <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
+        case 'zombieTarget':
+            return (<Modal title="喪屍的啃咬"><div className={UI.CH.m04}>選一位玩家（可選自己），棄掉他面前的一張牌；選自己時不能棄剛打出的牌。</div>
+                <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
+        case 'zombieCard':
+            return (<Modal title="喪屍：選要棄的牌"><div className={UI.CH.sectionTitle}>{g.players[pr.targetId].name} 面前</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{pr.options.map(i => <SmallCard key={i} c={g.players[pr.targetId].front[i]} onClick={() => ans({ index: i })} />)}</div></Modal>);
+        case 'sandwormPick':
+            return (<Modal title="沙蟲的掠奪"><div className={UI.CH.m04}>選一張其他玩家面前的牌，奪到自己面前。<span className="text-emerald-300">綠框＝拿到後會額外叫糊</span></div>
+                <FrontPicker g={g} previewAdd entries={pr.targets.flatMap(pid => g.players[pid].front.map((_, index) => ({ playerId: pid, index })))} onPick={(pid, index) => ans({ targetId: pid, index })} /></Modal>);
+        case 'trollPick':
+            return (<Modal title="巨魔的奪取"><div className={UI.CH.m04}>選一張其他玩家面前的牌，放到自己面前。<span className="text-emerald-300">綠框＝拿到後會額外叫糊</span></div>
+                <FrontPicker g={g} previewAdd entries={pr.options} onPick={(pid, index) => ans({ targetId: pid, index })} /></Modal>);
+        case 'stolenMinotaur':
+            return (<Modal title="沙蟲取得牛頭人"><div className={UI.CH.m04}>要立即棄掉剛奪得的【牛頭人】，以獲得額外回合嗎？</div>
+                <div className={UI.CH.m05}><button className={UI.CH.btn} onClick={() => ans({ discard: true })}>棄掉，額外回合</button><button className={UI.CH.btnGhost} onClick={() => ans({ discard: false })}>保留牛頭人</button></div></Modal>);
+        case 'necroPick': {
+            return (<Modal title="死靈法師的召喚"><div className={UI.CH.m04}>選一張棄牌堆的牌，放到自己面前。<span className="text-emerald-300">綠框＝放到面前後會額外叫糊</span></div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{g.discard.map((c, i) => {
+                    const extra = E.tenpaiIfAddFront(g, me, c);
+                    const hl = extra.length > 0;
+                    return (
+                        <div key={i} className="flex flex-col items-center gap-0.5">
+                            <SmallCard c={c} hl={hl} onClick={() => ans({ index: i })} sub={hl ? '叫糊+' + extra.length : null} />
+                            {hl && <span className="text-[8px] text-emerald-300 max-w-[72px] text-center leading-tight">{extra.map(n => cardLabelParts(n).n).join('、')}</span>}
+                        </div>
+                    );
+                })}</div></Modal>);
+        }
+        case 'skeletonGuess': return <SkeletonDialog g={g} pr={pr} ans={ans} />;
+        case 'hellLord': return <HellLordDialog g={g} pr={pr} ans={ans} />;
+        case 'kuchisakePlace': return <KuchisakePlaceDialog g={g} pr={pr} ans={ans} />;
+        case 'seaMonster': {
+            const top = g.deck[g.deck.length - 1];
+            return (<Modal title="海怪查看牌堆頂"><div className={UI.CH.m04}>牌堆頂是：</div>
+                <div className={UI.CH.m05}>{top && <SmallCard c={top} />}</div>
+                <div className={UI.CH.m04}>要與一張手牌交換嗎？（你的手牌會放到牌堆頂）</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{me.hand.map((c, i) => <SmallCard key={i} c={c} onClick={() => ans({ handIndex: i })} />)}
+                    <button className={UI.CH.btnGhost} onClick={() => ans({ handIndex: -1 })}>不交換</button></div></Modal>);
+        }
+        case 'hachiPick':
+            return (<Modal title="八尺大人：查看備用牌"><div className={UI.CH.m04}>選一張備用牌查看（只有你看得到）。</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{Array.from({ length: pr.count }, (_, i) => <SmallCard key={i} back onClick={() => ans({ index: i })} label={'備用 ' + (i + 1)} />)}</div></Modal>);
+        case 'hachiSwap': {
+            const res = g.reserves[pr.index];
+            return (<Modal title="八尺大人：是否交換？"><div className={UI.CH.m04}>你查看的備用牌是：</div>
+                <div className={UI.CH.m05}>{res && <SmallCard c={res} />}</div>
+                <div className={UI.CH.m04}>要與一張手牌交換嗎？（你的手牌會放進備用牌區），之後獲得額外回合。</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{me.hand.map((c, i) => <SmallCard key={i} c={c} onClick={() => ans({ handIndex: i })} />)}
+                    <button className={UI.CH.btnGhost} onClick={() => ans({ handIndex: -1 })}>不交換</button></div></Modal>);
+        }
+        case 'hellLordEnd':
+            return (<Modal title="地獄領主：回合結束前棄牌"><div className={UI.CH.m04}>可選任意玩家面前一張牌棄掉（受閻王保護的牌不能選）。</div>
+                <FrontPicker g={g} entries={pr.options} onPick={(pid, index) => ans({ targetId: pid, index })} />
+                <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => ans({ skip: true })}>不棄牌</button></Modal>);
+        case 'slipEnd': return <SlipEndDialog g={g} pr={pr} ans={ans} />;
+        case 'sandwormSwap': return <SandwormSwapDialog g={g} pr={pr} ans={ans} />;
+        case 'yakshaOrder': return <YakshaDialog g={g} pr={pr} ans={ans} />;
+        case 'queenPick': return <QueenDialog g={g} pr={pr} ans={ans} />;
+        case 'chimeraTarget':
+            return (<Modal title={(pr.cardName || '克蘇魯') + '的凝視'}><div className={UI.CH.m04}>選一位玩家（可選自己），他必須把手牌放到面前，並從牌庫重抽 1 張。</div>
+                <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
+        case 'succubusTarget':
+            return (<Modal title="魅魔的秘密選擇"><div className={UI.CH.m04}>選一位玩家；他獲勝時，你也一起獲勝（但你自己觸發勝利條件時無效）。也可以選自己：等於不綁定，你可以自己正常獲勝。</div>
+                <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
+        case 'minotaurTarget':
+            return (<Modal title="牛頭人的偷窺"><div className={UI.CH.m04}>選一位玩家查看手牌，之後可選擇是否與他交換，並獲得額外回合。</div>
+                <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
+        case 'minotaurSwap': {
+            const t = g.players[pr.targetId], mine = targetable(me)[0], theirs = targetable(t)[0];
+            return (<Modal title="是否交換？">
+                <div className={UI.CH.m05}>
+                    <div className="text-center"><div className={UI.CH.m04}>你的手牌</div>{mine ? <SmallCard c={mine} /> : <span className={UI.CH.oppEmpty}>只有小丑</span>}</div>
+                    <div className="text-center"><div className={UI.CH.m04}>{t.name}</div>{theirs ? <SmallCard c={theirs} /> : t.hand[0] ? <SmallCard c={t.hand[0]} /> : null}</div>
+                </div>
+                <div className={UI.CH.m05}>{!pr.canSwap && <div className={UI.CH.m04}>無法交換（任一方手牌是小丑）</div>}{pr.canSwap && <button className={UI.CH.btn} onClick={() => ans({ swap: true })}>交換</button>}
+                    <button className={UI.CH.btnGhost} onClick={() => ans({ swap: false })}>不交換</button></div></Modal>);
+        }
+        case 'jokerPick':
+            return (<Modal title="小丑的效果"><div className={UI.CH.m04}>選一張同色牌，發動它的效果（先列其他玩家）。</div>
+                <FrontPicker g={g} entries={[...pr.options].sort((a, b) => (a.playerId === HUMAN) - (b.playerId === HUMAN))} onPick={(pid, index) => ans({ targetId: pid, index })} /></Modal>);
+        case 'discardPair': return <DiscardPairDialog g={g} pr={pr} ans={ans} />;
+        case 'alienSwap': return <AlienSwapDialog g={g} pr={pr} ans={ans} />;
+        case 'headlessSteal': {
+            const opts = pr.options || [];
+            return (<Modal title="無頭騎士：取回南瓜王">
+                <div className={UI.CH.m04}>選擇一張【南瓜王】放到自己面前。</div>
+                <div className={UI.CH.m05 + ' !flex-col !items-stretch gap-2'}>
+                    {opts.map((o, i) => {
+                        const label = o.where === 'discard'
+                            ? '棄牌區的南瓜王'
+                            : `${(g.players[o.playerId] || {}).name || '玩家'} 面前的南瓜王`;
+                        return <button key={i} className={UI.CH.btn + ' w-full'} onClick={() => ans({ optionIndex: i })}>{label}</button>;
+                    })}
+                </div>
+            </Modal>);
+        }
+        case 'nineTailsProtect':
+            return (<Modal title="九尾狐：是否抵消棄牌">
+                <div className={UI.CH.m04}>你的面前【{pr.cardName}】將被棄掉。是否棄掉【九尾狐】抵消？抵消後該牌留在面前，並再抽 1 張手牌。</div>
+                <div className={UI.CH.m05}>
+                    <button className={UI.CH.btn} onClick={() => ans({ use: true })}>使用九尾狐抵消</button>
+                    <button className={UI.CH.btnGhost} onClick={() => ans({ use: false })}>不抵消，棄掉該牌</button>
+                </div>
+            </Modal>);
+        case 'deathSwap': return <DeathSwapDialog g={g} pr={pr} ans={ans} />;
+        case 'slipSettle': return <SlipSettleDialog g={g} pr={pr} ans={ans} />;
+        default:
+            return <Modal title="等待回應"><div className={UI.CH.m04}>{pr.type}</div></Modal>;
+    }
+}
+function CenterModal({ g, pick, onTake, onClose }) {
+    const me = g.players[HUMAN];
+    return (
+        <Modal title={pick ? '拿一張暗牌' : '暗牌與備用牌'} onClose={onClose}>
+            <div className={UI.CH.m04}>你只看得到自己放回去的牌（或夢魘看過且沒被換過的牌）。</div>
+            {pick && <div className={UI.CH.m04 + ' !text-amber-300'}>{
+                !g.discard.some(c => c.id === 'BLOOD') ? '⚠️ 棄牌堆尚未出現【鮮血】，無法召喚吸血鬼。'
+                : frontSum(me) > 0 ? '⚠️ 你的面前區點數總和不為 0，無法召喚吸血鬼。'
+                : '✅ 已滿足條件（面前區點數=0），若拿到【吸血鬼】即可直接勝利！'}</div>}
+            <div className={UI.CH.sectionTitle}>暗牌</div>
+            <div className={UI.CH.m05}>
+                {g.centerCards.map((c, i) => {
+                    const ids = g.centerTouched[i];
+                    const touchTxt = ids.length ? '動過：' + ids.map(id => g.players[id].name).join('、') : '沒人動過';
+                    const wrap = el => <div key={i} className="flex flex-col items-center gap-0.5 w-[96px] shrink-0">{el}<span className="text-[9px] leading-tight text-center text-slate-400 break-words w-full">{touchTxt}</span></div>;
+                    if (!c) return wrap(<span className="flex items-center justify-center text-[10px] text-slate-500 border border-dashed border-slate-600 rounded" style={{ width: 72, height: 96 }}>（空）</span>);
+                    const known = me.knownCenter[i] === c.uid;
+                    const snap = (me.knownCenterSnap || [])[i];
+                    const stale = !known && snap && snap.uid;
+                    const face = known ? c : (stale ? snap : null);
+                    const cardEl = face
+                        ? <div className={stale ? 'opacity-40 grayscale' : ''} title={stale ? '舊資訊（已被換走）' : ''}><SmallCard c={face} onClick={pick ? () => onTake(i) : undefined} /></div>
+                        : <SmallCard back onClick={pick ? () => onTake(i) : () => {}} />;
+                    return wrap(cardEl);
+                })}
+            </div>
+            <div className={UI.CH.sectionTitle}>備用牌</div>
+            <div className={UI.CH.m05}>
+                {g.reserves.map((c, i) => {
+                    if (!c) return null;
+                    const known = me.knownReserves[i] === c.uid;
+                    const snap = (me.knownReservesSnap || [])[i];
+                    const stale = !known && snap && snap.uid;
+                    const face = known ? c : (stale ? snap : null);
+                    return (
+                        <div key={i} className="flex justify-center w-[96px] shrink-0">
+                            {face
+                                ? <div className={stale ? 'opacity-40 grayscale' : ''} title={stale ? '舊資訊（已變動）' : ''}><SmallCard c={face} /></div>
+                                : <SmallCard back onClick={() => {}} />}
+                        </div>
+                    );
+                })}
+            </div>
+        </Modal>
+    );
+}
+function DeckModal({ g, onClose }) { // 牌庫剩餘：尚未出現的牌＋可達成的勝利條件（花式・數值・牌名 由左至右）
+    const defsByName = {};
+    E.CARD_DEFS.forEach(d => { defsByName[d.n] = d; });
+    const list = E.unplayedCards(g, g.players[HUMAN]).slice().sort((a, b) => b.value - a.value);
+    const peek = useContext(PeekCtx);
+    const suitLabel = (o) => {
+        const d = defsByName[o.name];
+        if (!d) {
+            if (o.name === '紅小丑') return <span className={UI.CH.red}>✦</span>;
+            if (o.name === '藍小丑') return <span className={UI.CH.blue}>✦</span>;
+            return <span className="text-slate-500">—</span>;
+        }
+        if (d.id === 'ZOMBIE' || d.id === 'SKELETON') return <><span className={UI.CH.blue}>♠♣</span><span className={UI.CH.red}>♥♦</span></>;
+        return <span className={suitCls(d)}>{sym(d) || '✦'}</span>;
+    };
+    return (
+        <Modal title={`牌庫剩餘 ${g.deck.length}｜尚未出現的牌`} onClose={onClose}>
+            <div className="flex gap-2 mb-1.5 border-b border-amber-500/50 pb-1 text-[10px] font-black text-sky-300"><div className="w-[110px] shrink-0">卡牌</div><div className="flex-1">剩餘的勝利條件</div></div>
+            {list.map(o => {
+                const gd = GUIDE_BY_NAME[o.name] || {};
+                return (
+                    <div key={o.name + o.value} className="flex gap-2 mb-1.5 border-b border-slate-700/60 pb-1">
+                        <div className="w-[110px] shrink-0 text-[11px] font-black text-amber-200 cursor-pointer underline decoration-dotted flex items-center gap-0.5 flex-wrap" onClick={() => peek && peek({ id: gd.id, n: o.name, v: o.value })}>
+                            <span className="shrink-0">{suitLabel(o)}</span>
+                            <span className="gothic-num text-amber-300 shrink-0">{o.value}</span>
+                            <span className="min-w-0">{o.name}</span>
+                            <span className="text-slate-400 shrink-0">×{o.count}</span>
+                        </div>
+                        <div className="flex-1 text-[10px] leading-snug text-slate-300">{gd.victory}</div>
+                    </div>
+                );
+            })}
+        </Modal>
+    );
+}
+function RulesModal({ onClose }) { // 牌表：依號碼由小到大；花式・數值・牌名 由左至右
+    const defs = {}; E.CARD_DEFS.forEach(d => { defs[d.id] = d; });
+    // 排序：號碼 0→13；同號碼依 ♠ → ♣ → ♥ → ♦；道具牌（無號碼）排最後
+    const suitRank = d => { const k = d && d.suit ? E.SUITS.indexOf(d.suit) : -1; return k < 0 ? 9 : k; };
+    const list = Object.values(E.CARD_GUIDE).map(gd => ({ gd, d: defs[gd.id], v: defs[gd.id] ? defs[gd.id].v : 0, item: !defs[gd.id] && !gd.id.endsWith('JOKER') }))
+        .sort((a, b) => (a.item - b.item) || (a.v - b.v) || (suitRank(a.d) - suitRank(b.d)));
+    const suitPart = (gd, d) => {
+        if (!d) return gd.id.endsWith('JOKER') ? <span className={suitCls({ id: gd.id })}>✦</span> : <span className="text-slate-500">道具</span>;
+        if (d.id === 'ZOMBIE' || d.id === 'SKELETON') return <><span className={UI.CH.blue}>♠♣</span><span className={UI.CH.red}>♥♦</span><span className="text-slate-400 text-[10px]"> ×4</span></>;
+        return <span className={suitCls(d)}>{sym(d)}</span>;
+    };
+    return (
+        <Modal title="規則・牌表（號碼由小到大）" onClose={onClose}>
+            {list.map(({ gd, d, v, item }) => (
+                <div key={gd.id} className="mb-2 border-b border-slate-700/60 pb-1.5">
+                    <div className="text-[12px] font-black text-amber-200 flex items-center gap-1 flex-wrap">
+                        <span className="shrink-0">{suitPart(gd, d)}</span>
+                        {!item && <span className="gothic-num text-amber-300 shrink-0">{v}</span>}
+                        <span>{gd.n}</span>
+                    </div>
+                    {gd.victory && <div className="text-[10px] text-slate-300"><b className="text-amber-300">勝：</b>{gd.victory}</div>}
+                    {gd.effect && <div className="text-[10px] text-slate-300"><b className="text-fuchsia-300">效：</b>{gd.effect}</div>}
+                </div>
+            ))}
+        </Modal>
+    );
+}
+function LogModal({ g, onClose }) {
+    return (
+        <Modal title="紀錄" onClose={onClose}>
+            {g.log.slice(-120).reverse().map((l, i) => <div key={i} className={UI.CH.logLine({ type: l.type })}>{l.msg}</div>)}
+        </Modal>
+    );
+}
+function DiscardModal({ g, onClose }) {
+    return (
+        <Modal title={`棄牌堆（${g.discard.length}）`} onClose={onClose}>
+            <div className={UI.CH.m05}>{g.discard.length === 0 ? <span className={UI.CH.oppEmpty}>（空）</span> : g.discard.map((c, i) => <SmallCard key={i} c={c} />)}</div>
+        </Modal>
+    );
+}
+function MatchBar({ g }) {
+    return <>{g.players.map(p => `${p.name} ${g.match.wins[p.id] || 0}/${g.match.target}`).join('　')}</>;
+}
+// ── 最終比點動畫（牌庫抽完結算）：逐位玩家依序計分；面前牌逐張加總 → 外星人加成 → 翻開手牌加入 → 該玩家總分；最後最高分者放大 ──
+function SettlementAnim({ g, speed, onDone }) {
+    const S = g.settlement;
+    const ev = [];
+    const order = S.rows.map((r, pi) => pi).sort((a, b) => (S.rows[a].total - S.rows[b].total) || (a - b)); // 由點數最小的先開
+    order.forEach(pi => {
+        const r = S.rows[pi];
+        ev.push({ t: 'start', pi, d: 450 });
+        r.fronts.forEach((c, k) => ev.push({ t: 'front', pi, k, d: 480 }));
+        if (r.alien) ev.push({ t: 'alien', pi, d: 750 });
+        r.hand.forEach((c, h) => ev.push({ t: 'hand', pi, h, d: 1050 }));
+        ev.push({ t: 'done', pi, d: 850 });
+    });
+    ev.push({ t: 'win', d: 2400 });
+    const [step, setStep] = useState(0);
+    useEffect(() => {
+        if (step >= ev.length - 1) return; // 最後一步（宣布最高分者）後停住，等玩家點擊才結束
+        const tm = setTimeout(() => setStep(step + 1), ev[step].d / speed);
+        return () => clearTimeout(tm);
+    }, [step, speed]);
+    const applied = ev.slice(0, Math.min(step + 1, ev.length));
+    const winShown = applied.some(e => e.t === 'win');
+    const [canClose, setCanClose] = useState(false);
+    useEffect(() => { if (!winShown) return; const tm = setTimeout(() => setCanClose(true), 700); return () => clearTimeout(tm); }, [winShown]); // 動畫放大後稍等，避免誤觸直接關閉
+    const cur = (() => { let c = -1; applied.forEach(e => { if (e.t === 'start') c = e.pi; if (e.t === 'done' && e.pi === c) c = -1; }); return c; })();
+    return (
+        <Modal title="🏁 最終比點">
+          <div onClick={() => { if (canClose) onDone(); }} className={canClose ? 'cursor-pointer' : ''}>
+            <div className={UI.CH.m04}>牌庫抽完！面前區＋手牌總點數最高者獲勝。</div>
+            {S.rows.map((r, pi) => {
+                const nf = applied.filter(e => e.t === 'front' && e.pi === pi).length;
+                const alienOn = applied.some(e => e.t === 'alien' && e.pi === pi);
+                const nh = applied.filter(e => e.t === 'hand' && e.pi === pi).length;
+                const started = applied.some(e => e.t === 'start' && e.pi === pi);
+                const tot = r.fronts.slice(0, nf).reduce((a, c) => a + c.v, 0) + (alienOn ? r.alien : 0) + r.hand.slice(0, nh).reduce((a, c) => a + c.v, 0);
+                const isWin = winShown && S.winnerIds.includes(r.id);
+                const cls = winShown ? (isWin ? 'settle-win' : 'settle-lose') : (pi === cur ? 'border-amber-400/70' : 'border-slate-600/70') + (started ? '' : ' opacity-60');
+                return (
+                    <div key={r.id} className={'rounded-lg border bg-slate-900/70 px-2 py-1.5 mb-1.5 transition-all duration-500 ' + cls}>
+                        <div className="flex items-center gap-2">
+                            <img src={window.AVATAR_URL(r.id)} className="w-7 h-7 rounded-full object-cover" alt="" onError={e => { e.target.style.visibility = 'hidden'; }} />
+                            <span className="text-[12px] font-black text-sky-300">{r.name}{isWin ? ' 🏆' : ''}</span>
+                            <span className="ml-auto flex items-baseline gap-0.5"><span key={tot} className="settle-pop gothic-num text-xl font-black text-amber-300">{tot}</span><span className="text-[10px] text-slate-400">點</span></span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1 min-h-[24px]">
+                            {r.fronts.slice(0, nf).map((c, k) => <span key={k} className="settle-pop"><Chip c={c} /></span>)}
+                            {alienOn && <span className="settle-pop text-[10px] font-black text-lime-300 border border-lime-500/60 rounded px-1">👽 外星人 +{r.alien}</span>}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-400">手牌</span>
+                            {r.hand.length === 0 && <span className="text-[10px] text-slate-500">無</span>}
+                            {r.hand.map((c, h) => h < nh
+                                ? <div key={'f' + h} className="settle-flip front-card-bg bg-slate-900 shadow flex flex-col items-center justify-center rounded" style={{ width: 44, height: 58 }}>
+                                    <span className="flex items-center gap-[2px] leading-none"><SuitIcon c={c} className={'w-[10px] h-[10px] ' + suitCls(c)} /><span className={UI.E.e55}>{c.v}</span></span>
+                                    <span className="mt-0.5 text-[8px] font-black text-amber-100 leading-none">{c.n}</span>
+                                  </div>
+                                : <div key={'b' + h} className="card-back rounded shadow" style={{ width: 44, height: 58 }}></div>)}
+                        </div>
+                    </div>
+                );
+            })}
+            {canClose && <div className="mt-2 text-center text-[12px] font-black text-amber-300 animate-pulse">👆 點擊任意處繼續</div>}
+          </div>
+        </Modal>
+    );
+}
+function GameOverModal({ g, onNew, onNext, onClose }) {
+    const win = g.winners.map(i => g.players[i].name);
+    const m = g.match, champs = m.champions.map(i => g.players[i].name);
+    return (
+        <Modal title={m.finished ? `🏆 ${champs.join('、')} 贏得整場比賽！` : win.length ? `🏆 第 ${m.round} 局勝者：${win.join('、')}` : `🏆 第 ${m.round} 局：無人勝利`}>
+            <div className={UI.CH.m04}>{[...g.log].reverse().find(l => l.type === 'win' && !l.msg.startsWith('🏆 比賽結束'))?.msg}</div>
+            <div className={UI.CH.m04 + ' !text-sky-300 font-black'}><MatchBar g={g} />（先取得 {m.target} 勝者贏得比賽）</div>
+            {g.players.map(p => (
+                <div key={p.id} className="mb-1.5 border-b border-slate-700/60 pb-1">
+                    <div className="text-[11px] font-black text-sky-300">{p.name}{g.winners.includes(p.id) ? ' 🏆' : ''}　面前 {frontSum(p)} 點{p.bindTo != null && <span className="text-fuchsia-300">　💖 魅魔綁定：{g.players[p.bindTo].name}</span>}</div>
+                    <div className={UI.CH.m05 + ' !my-0.5 !justify-start'}>
+                        {p.front.map((c, i) => <Chip key={'f' + i} c={c} />)}
+                        {p.hand.length > 0 && <span className="text-[10px] text-slate-500 mx-1">手牌：</span>}
+                        {p.hand.map((c, i) => <Chip key={'h' + i} c={c} />)}
+                    </div>
+                </div>
+            ))}
+            <div className={UI.CH.m05}>
+                {!m.finished && <button className={UI.CH.btn} onClick={onNext}>開始第 {m.round + 1} 小局</button>}
+                <button className={m.finished ? UI.CH.btn : UI.CH.btnGhost} onClick={onNew}>{m.finished ? '開始新比賽' : '重新比賽'}</button>
+                <button className={UI.CH.btnGhost} onClick={onClose}>看牌桌</button>
+            </div>
+        </Modal>
+    );
+}
+
+function Table({ g, dispatch, onNew, onNext, speed, setSpeed, toast, initialUi, awaiting, onContinue, canUndo, onUndo, onIntroDone }) {
+    const [ui, setUi] = useState({ modal: null, sel: null, showBroadcast: true, overDismissed: false, ...(initialUi || {}) });
+    // 開局：洗牌 → 發第一張 → 結束
+    const [intro, setIntro] = useState('shuffle'); // shuffle | deal | null
+    const introDoneRef = useRef(false);
+    useEffect(() => {
+        if (intro !== 'shuffle') return;
+        const t = setTimeout(() => setIntro('deal'), 1200);
+        return () => clearTimeout(t);
+    }, [intro]);
+    useEffect(() => {
+        if (intro !== 'deal') return;
+        const n = g.players.length;
+        const t = setTimeout(() => {
+            setIntro(null);
+            if (!introDoneRef.current) {
+                introDoneRef.current = true;
+                onIntroDone && onIntroDone();
+            }
+        }, 520 + n * 160 + 200);
+        return () => clearTimeout(t);
+    }, [intro, g.players.length, onIntroDone]);
+    // 發牌飛行動畫 DOM
+    useLayoutEffect(() => {
+        if (intro !== 'deal') return;
+        const stage = document.getElementById('chaos-stage');
+        if (!stage) return;
+        const sr = stage.getBoundingClientRect(), sc = (sr.width / STAGE_W) || 1;
+        const ctr = el => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+        // 從畫面中央（洗牌位置）發出，不是牌庫角
+        const from = { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 };
+        g.players.forEach((pl, i) => {
+            const toEl = pl.id === HUMAN ? document.getElementById('hand-el') : stage.querySelector(`[data-opp="${pl.id}"]`);
+            const to = ctr(toEl) || from;
+            const b = document.createElement('div');
+            b.className = 'card-back chaos-deal-card';
+            const dx = (to.x - from.x) / sc;
+            const dy = (to.y - from.y) / sc;
+            const rot = (pl.id === HUMAN ? 0 : (pl.id % 2 === 0 ? -12 : 12)) + 'deg';
+            b.style.setProperty('--dx', dx + 'px');
+            b.style.setProperty('--dy', dy + 'px');
+            b.style.setProperty('--rot', rot);
+            b.style.left = ((from.x - sr.left) / sc - 24) + 'px';
+            b.style.top = ((from.y - sr.top) / sc - 32) + 'px';
+            b.style.animationDelay = (i * 0.14) + 's';
+            stage.appendChild(b);
+            const kill = () => b.remove();
+            b.addEventListener('animationend', kill);
+            setTimeout(kill, 900 + i * 140);
+        });
+    }, [intro, g.players]);
+
+    const patch = o => setUi(u => ({ ...u, ...o }));
+    const me = g.players[HUMAN];
+    const noPrompt = !g.prompt && !g.gameOver;
+    const myTurn = g.currentTurn === HUMAN && noPrompt;
+    const hasPK = me.hand.some(c => c.id === 'PUMPKIN_KING');
+    const canDraw = myTurn && g.phase === 'DRAW' && me.hand.length < 2 && (g.deck.length > 0 || (g.reserveDrawOk && g.reserves.length > 0));
+    const canTake = myTurn && g.phase === 'DRAW' && me.hand.length === 1 && !hasPK && g.centerCards.some(Boolean);
+    const canPlay = myTurn && (g.phase === 'PLAY' || (g.phase === 'DRAW' && me.hand.length >= 2));
+    const returning = myTurn && g.phase === 'RETURN';
+    const selCard = ui.sel !== null ? me.hand[ui.sel] : null;
+    const hints = E.handHints(g, me);
+    const myContrib = new Set(hints.contrib);
+    const showGuide = name => patch({ modal: { type: 'guide', name } });
+    const act = a => { patch({ sel: null }); return dispatch(a); };
+
+    const pkComps = hasPK ? me.hand.map((c, i) => ({ c, i })).filter(x => x.c.id === 'SKELETON' || x.c.id === 'HEADLESS') : [];
+    const pkIdx = me.hand.findIndex(c => c.id === 'PUMPKIN_KING');
+    const onPlay = () => { // 手上有南瓜王＋骷髏／無頭騎士：不必選兩張，直接按「出牌」就能選「同時打出」
+        if (pkComps.length && (!selCard || selCard.id === 'PUMPKIN_KING' || selCard.id === 'SKELETON' || selCard.id === 'HEADLESS')) {
+            patch({ modal: { type: 'pk', comps: pkComps, pkIdx, solo: ui.sel !== null ? ui.sel : pkIdx } }); return;
+        }
+        if (!selCard) return;
+        act({ type: 'play', handIndex: ui.sel });
+    };
+    const mainBtn = returning
+        ? { label: '放回暗牌', on: !!selCard && selCard.id !== 'PUMPKIN_KING', run: () => act({ type: 'return', handIndex: ui.sel }) }
+        : canPlay ? { label: pkComps.length ? '出牌/組合' : '出牌', on: !!selCard || pkComps.length > 0, run: onPlay }
+        : { label: '抽牌', on: canDraw, run: () => act({ type: 'draw' }) };
+
+    const hint = g.gameOver ? '遊戲結束'
+        : g.prompt ? (g.prompt.playerId === HUMAN ? '請在彈窗中做出選擇' : `等待 ${g.players[g.prompt.playerId].name} 回應…`)
+        : g.currentTurn !== HUMAN ? `${g.players[g.currentTurn].name} 思考中…`
+        : returning ? '選一張手牌，放回剛拿的暗牌位置'
+        : canPlay ? (pkComps.length ? '你有南瓜王＋' + pkComps[0].c.n + '：按「出牌」可同時打出' : hasPK ? '你有南瓜王：必須出南瓜王／骷髏／無頭騎士' : '選一張手牌打出')
+        : '抽一張牌，或拿一張暗牌換';
+
+    // ── 動畫：抽牌（牌背從牌庫飛向抽牌者／新手牌從牌庫飛入）與打出（新牌從出牌者飛到面前區）──
+    const seenRef = useRef(null);
+    useLayoutEffect(() => {
+        const stage = document.getElementById('chaos-stage');
+        if (!stage) return;
+        const sr = stage.getBoundingClientRect(), sc = (sr.width / STAGE_W) || 1;
+        const cur = { front: new Set(), hand: new Set(), deck: g.deck.length };
+        g.players.forEach(pl => { pl.front.forEach(c => cur.front.add(c.uid)); if (pl.id === HUMAN) pl.hand.forEach(c => cur.hand.add(c.uid)); });
+        const prev = seenRef.current; seenRef.current = cur;
+        if (!prev || g.gameOver) return;
+        const ctr = el => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+        const ease = 'cubic-bezier(.2,.8,.25,1)';
+        const flyIn = (el, from, d, s0) => { // 讓牌自己從 from 飛到原本的位置
+            const t = ctr(el); if (!t || !from) return;
+            el.animate([
+                { transform: `translate(${(from.x - t.x) / sc}px, ${(from.y - t.y) / sc}px) scale(${s0 || .5})`, opacity: 0.2, offset: 0 },
+                { opacity: 1, offset: .3 },
+                { transform: 'translate(0,0) scale(1)', opacity: 1 }], { duration: d || 520, easing: ease });
+        };
+        const q = sel => stage.querySelector(sel);
+        const deckC = ctr(document.getElementById('deck-el'));
+        // 面前區棄牌 → 飛向棄牌堆
+        const discC = ctr(document.getElementById('discard-el'));
+        if (prev.frontPos && discC) {
+            prev.front.forEach(uid => {
+                if (cur.front.has(uid)) return;
+                // 仍在某人手牌則不播棄牌動畫
+                if (g.players.some(pl => pl.hand.some(c => c.uid === uid))) return;
+                const from = prev.frontPos[uid];
+                if (!from) return;
+                const b = document.createElement('div');
+                b.className = 'card-back';
+                Object.assign(b.style, {
+                    position: 'absolute',
+                    left: ((from.x - sr.left) / sc - 18) + 'px',
+                    top: ((from.y - sr.top) / sc - 24) + 'px',
+                    width: '36px', height: '48px', borderRadius: '3px',
+                    zIndex: 210, pointerEvents: 'none',
+                    boxShadow: '0 2px 10px rgba(0,0,0,.65)',
+                });
+                stage.appendChild(b);
+                const a = b.animate([
+                    { transform: 'translate(0,0) scale(1)', opacity: 1 },
+                    { transform: `translate(${(discC.x - from.x) / sc}px, ${(discC.y - from.y) / sc}px) scale(.55) rotate(-18deg)`, opacity: 0.15 }
+                ], { duration: 480, easing: ease, fill: 'forwards' });
+                a.onfinish = () => b.remove();
+                setTimeout(() => b.remove(), 600);
+            });
+        }
+        // 打出／搶牌／不死鳥重生：新出現在面前區的牌
+        g.players.forEach(pl => pl.front.forEach(c => {
+            const el = q(`[data-uid="${c.uid}"]`);
+            // 不死鳥重生（可能從其他面前移過來，uid 原本就在 prev.front）
+            if (c.id === 'PHOENIX' && c._justReborn) {
+                const from = { x: sr.left + sr.width / 2, y: sr.top + sr.height * 0.42 };
+                flyIn(el, from, 680, .2);
+                if (el) {
+                    el.animate([
+                        { boxShadow: '0 0 0 0 rgba(251,146,60,0)' },
+                        { boxShadow: '0 0 22px 6px rgba(251,146,60,.95)' },
+                        { boxShadow: '0 0 0 0 rgba(251,146,60,0)' }
+                    ], { duration: 720, easing: ease });
+                }
+                c._justReborn = false;
+                return;
+            }
+            if (prev.front.has(c.uid)) return;
+            const from = pl.id === HUMAN ? ctr(document.getElementById('hand-el')) : ctr(q(`[data-opp="${pl.id}"]`));
+            flyIn(el, from, 560, .45);
+        }));
+        // 記錄面前牌座標，供下次棄牌動畫使用
+        const frontPos = {};
+        g.players.forEach(pl => pl.front.forEach(c => {
+            const el = q(`[data-uid="${c.uid}"]`);
+            const p = ctr(el);
+            if (p) frontPos[c.uid] = p;
+        }));
+        seenRef.current.frontPos = frontPos;
+        // 我抽到／拿到的新手牌：從牌庫飛入
+        g.players[HUMAN].hand.forEach(c => { if (!prev.hand.has(c.uid)) flyIn(q(`[data-uid="${c.uid}"]`), deckC, 520, .35); });
+        // 對手抽牌：牌背從牌庫飛向他的頭像
+        if (g.currentTurn !== HUMAN && prev.deck > cur.deck && deckC) {
+            const to = ctr(q(`[data-opp="${g.currentTurn}"]`));
+            if (to) for (let k = 0; k < Math.min(2, prev.deck - cur.deck); k++) {
+                const b = document.createElement('div');
+                b.className = 'card-back';
+                Object.assign(b.style, { position: 'absolute', left: ((deckC.x - sr.left) / sc - 18) + 'px', top: ((deckC.y - sr.top) / sc - 24) + 'px', width: '36px', height: '48px', borderRadius: '3px', zIndex: 200, pointerEvents: 'none', boxShadow: '0 2px 8px rgba(0,0,0,.6)' });
+                stage.appendChild(b);
+                const a = b.animate([{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${(to.x - deckC.x) / sc}px, ${(to.y - deckC.y) / sc}px) scale(.7)`, opacity: .9 }], { duration: 520, delay: k * 140, easing: ease, fill: 'both' });
+                a.onfinish = () => b.remove();
+            }
+        }
+    });
+    const last = g.log.filter(l => l.type !== 'discard');
+    const l1 = last[last.length - 1], l2 = last[last.length - 2];
+    const opponents = g.players.filter(p => p.id !== HUMAN);
+    const n = me.front.length, step = n <= 1 ? 0 : Math.min(54, Math.floor((STAGE_W - 24 - 72) / (n - 1)));
+    const m = ui.modal;
+
+    return (
+        <PeekCtx.Provider value={c => patch({ peek: c })}>
+            {intro && (
+                <div className="absolute inset-0 z-[160] flex flex-col items-center justify-center pointer-events-none" style={{ background: 'rgba(2,6,23,0.55)' }}>
+                    {intro === 'shuffle' && (
+                        <>
+                            <div className="relative w-[80px] h-[100px] mb-4">
+                                {[0,1,2,3,4,5].map(i => (
+                                    <div key={i} className="card-back chaos-shuffle-card" style={{
+                                        left: 14 + (i % 3) * 3,
+                                        top: 10 + Math.floor(i / 3) * 4,
+                                        animationDelay: (i * 0.05) + 's',
+                                        zIndex: i,
+                                    }} />
+                                ))}
+                            </div>
+                            <div className="text-[14px] font-black text-amber-300 tracking-widest">洗牌中…</div>
+                        </>
+                    )}
+                    {intro === 'deal' && (
+                        <div className="text-[14px] font-black text-amber-300 tracking-widest">發放手牌…</div>
+                    )}
+                </div>
+            )}
+            <header className={UI.A.a01}>
+                <div className={UI.A.a02}><span className={UI.A.a03}>{VERSION}</span></div>
+                <div className={UI.A.a04}>
+                    <button onClick={onNew} className={UI.A.a05}><i className={UI.A.a06}></i><span>新局</span></button>
+                    <button onClick={() => patch({ showBroadcast: !ui.showBroadcast })} className={UI.A.a07({ showBroadcast: ui.showBroadcast })}>動態</button>
+                    <button onClick={() => setSpeed(speed === 1 ? 2 : speed === 2 ? 0.5 : 1)} className={UI.A.a08({ speed, v: speed })}>{speed}x</button>
+                    <button onClick={() => patch({ modal: { type: 'rules' } })} className={UI.A.a09}><i className={UI.A.a10}></i><span className={UI.A.a11}>規則</span></button>
+                    <button onClick={() => patch({ modal: { type: 'log' } })} className={UI.A.a12}><i className={UI.A.a13}></i><span className={UI.A.a14}>紀錄</span></button>
+                </div>
+            </header>
+
+            {ui.showBroadcast && (
+                <div className={UI.B.b01}>
+                    <div className={UI.B.b02({ broadcastEvent: null })}>
+                        <div className={UI.B.b03}>
+                            <div className={UI.B.b04}><span className={UI.B.b05}></span><span className={UI.B.b06}>{l1 ? l1.msg : '遊戲開始'}</span></div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <div className={UI.C.c01}>
+                <div className="relative">
+                    {(() => {
+                        const ITEMS = [['南瓜', 'PUMPKIN'], ['月亮', 'MOON'], ['鮮血', 'BLOOD']];
+                        const got = ITEMS.filter(([, id]) => g.discard.some(c => c.id === id)).length;
+                        return (<>
+                            <button className={UI.C.c20} onClick={() => patch({ itemOpen: !ui.itemOpen })}>
+                                <span className={got ? UI.C.c22 : UI.C.c21}>道具牌({got}/3)</span>
+                                <i className={'fa-solid text-slate-400 ' + (ui.itemOpen ? 'fa-chevron-up' : 'fa-chevron-down')}></i>
+                            </button>
+                            {ui.itemOpen && (
+                                <div className={UI.C.c24}>
+                                    {ITEMS.map(([nm, id]) => {
+                                        const on = g.discard.some(c => c.id === id);
+                                        return (
+                                            <button key={id} type="button" className="w-full flex items-center justify-between gap-3 text-left active:scale-[0.98]"
+                                                onClick={e => { e.stopPropagation(); patch({ modal: { type: 'guide', name: nm } }); }}>
+                                                <span className={(on ? UI.C.c22 : UI.C.c21) + ' underline decoration-dotted'}>{nm}</span>
+                                                <span className={on ? UI.C.c22 : UI.C.c21}>{on ? '已出現 1/1' : '未出現 0/1'}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </>);
+                    })()}
+                </div>
+                <div className={UI.C.c06}>
+                    <button id="discard-el" className={UI.C.c02} onClick={() => patch({ modal: { type: 'discard' } })}>
+                        <i className="fa-solid fa-trash-can text-amber-400"></i><span className={UI.C.c04}>棄牌</span><span className={UI.C.c05}>{g.discard.length}</span>
+                    </button>
+                    <button className={UI.C.c11} onClick={() => patch({ modal: { type: 'center', pick: false } })}>
+                        <i className={UI.C.c12}></i><span className={UI.C.c13}>暗牌 <span className={UI.C.c14}>{g.centerCards.filter(Boolean).length}</span></span>
+                        <span className="text-slate-500">/</span>
+                        <i className={UI.C.c08}></i><span className={UI.C.c09}>備用 <span className={UI.C.c10}>{g.reserves.filter(Boolean).length}</span></span>
+                    </button>
+                    <div id="deck-el" className={UI.C.c15 + (g.deck.length <= 5 && !g.gameOver ? ' ' + UI.C.c23 : '')} onClick={() => patch({ modal: { type: 'deck' } })}><i className={UI.C.c16}></i><span className={UI.C.c17}>牌庫 <span className={UI.C.c18}>{g.deck.length}</span></span></div>
+                </div>
+            </div>
+
+            <section className={UI.D.d01}>
+                {opponents.map(p => {
+                    const isTurn = g.currentTurn === p.id && !g.gameOver;
+                    return (
+                        <div key={p.id} data-opp={p.id} className={UI.D.d02({ isDead: false, isTurn })}>
+                            <div className={UI.D.d03}>
+                                {me.bindTo === p.id && <span className="text-fuchsia-300">💖</span>}
+                                {p.monkeyMark && <span className="text-amber-300">🐒</span>}
+                                {p.immune && <span className={UI.D.d08}><i className={UI.D.d09}></i>免疫</span>}
+                                <span className="text-amber-300">🏆{g.match.wins[p.id] || 0}</span>
+                            </div>
+                            <div className={UI.D.d14({ player: { gradient: GRADS[p.id % 6] } })}>
+                                <img src={window.AVATAR_URL(p.id)} className={UI.D.d15} alt="" onError={e => { e.target.style.visibility = 'hidden'; }} />
+                            </div>
+                            <span className={UI.D.d16({ isTurn })}>{p.name}</span>
+                            <span className="text-[9px] leading-none text-amber-200/90 font-bold">{frontSum(p)} 點</span>
+                        </div>
+                    );
+                })}
+            </section>
+
+            <main className={UI.E.e01}>
+                <div className={UI.E.e02}></div>
+                <div className={UI.E.e05}>
+                    {opponents.map(p => {
+                        const tv = E.tenpaiView(g, p), cs = new Set(tv.contrib);
+                        return (
+                        <div key={p.id} className={UI.E.e06}>
+                            <OppFront cards={p.front} cs={cs} />
+                            {!g.match.darkMode && p.hand.length > 0 && (
+                                <div className="flex flex-col items-center gap-[2px] mt-0.5 w-full">
+                                    <span className="text-[9px] text-sky-300">手牌（明牌）</span>
+                                    {p.hand.map((c, i) => <Chip key={'h' + (c.uid || i)} c={c} />)}
+                                </div>
+                            )}
+                            {tv.tenpai.length > 0 && (
+                                <div className="flex flex-col items-center mt-0.5 max-w-full">
+                                    <div className={UI.CH.tenpaiText + ' flex flex-col items-center'}>
+                                        <span>等待：</span>
+                                        <TenpaiNames names={tv.tenpai} onPick={showGuide} />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                        );
+                    })}
+                </div>
+                <div className={UI.E.e15}>
+                    <div>
+                        {g.deck.length > 0 && g.deck.length <= 9 && !g.gameOver && <div className="text-center text-[12px] font-black text-rose-300 tracking-wide mb-0.5 animate-pulse">⚠ 最後 {g.deck.length} 張牌</div>}
+                        {awaiting
+                            ? <div className="flex flex-col items-center">
+                                <button className={UI.CH.btn + ' !text-[14px] !px-5 !py-2'} onClick={onContinue}>▶ 輪到【{awaiting}】（點擊繼續）</button>
+                                <div className={UI.CH.hintSub}>先看看上一位的動作，準備好再點擊</div>
+                              </div>
+                            : <>
+                               <div className={UI.CH.hint}>{hint}</div>
+                               <div className={UI.CH.hintSub}>{myTurn && g.extraTurn ? '（額外回合）' : ''}</div></>}
+                        {toast && <div className={UI.CH.toast}>{toast}</div>}
+                    </div>
+                </div>
+                <div className={UI.E.e51}></div>
+                {/* E 區左下：點數與獎杯，對齊頭像上方 */}
+                <div className="absolute left-1.5 bottom-1 z-20 flex flex-col items-start gap-0.5 pointer-events-none">
+                    <div className="text-[10px] leading-none text-amber-200 font-black tabular-nums">{frontSum(me)} 點</div>
+                    <div className="text-[10px] leading-none text-amber-300 font-black tabular-nums">🏆 {g.match.wins[HUMAN] || 0}/{g.match.target}</div>
+                </div>
+                <div className={UI.E.e52}>
+                    <div className={UI.E.e53} style={{ width: 72 + (n > 0 ? (n - 1) * step : 0), height: n ? 96 : 0 }}>
+                        {me.front.map((c, i) => (
+                            <button key={c.uid || i} data-uid={c.uid} className={UI.E.e54({ active: myContrib.has(c.uid) })} style={{ left: i * step, width: 72, height: 96, zIndex: i }}
+                                {...bindLongPress(() => patch({ modal: { type: 'card', c } }), null)}>
+                                <span className={UI.E.e55}>{c.v}</span>
+                                <span className={'text-2xl ' + suitCls(c)}>{sym(c) || '✦'}</span>
+                                <span className={UI.E.e57}>{c.n}</span>
+                                {E.holdProgress(c) && <span className="absolute bottom-0.5 left-0 right-0 text-center text-[9px] font-black text-amber-300 leading-none">⏳{E.holdProgress(c)}</span>}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </main>
+
+            <footer id="hand-el" className={UI.F.f01} style={intro ? { opacity: 0, pointerEvents: 'none' } : { transition: 'opacity .3s' }}>
+                {g.gameOver && ui.overDismissed && (
+                    <div className={UI.F.f02}><button onClick={g.match.finished ? onNew : onNext} className={UI.F.f03}><i className={UI.F.f04}></i><span>{g.match.finished ? '開始新比賽' : `開始第 ${g.match.round + 1} 小局`}</span></button></div>
+                )}
+                <div className="absolute left-1.5 top-1.5 z-20">
+                    <div className={UI.F.f05({ isDead: false, isTurn: g.currentTurn === HUMAN && !g.gameOver })}>
+                        <div className={UI.F.f06({ me: { gradient: GRADS[0] } })}>
+                            <img src={window.AVATAR_URL(0)} className={UI.F.f07} alt="" onError={e => { e.target.style.visibility = 'hidden'; }} />
+                        </div>
+                        <span className={UI.F.f09({ isTurn: g.currentTurn === HUMAN })}>{me.name}</span>
+                    </div>
+                    {me.bindTo != null && <div className="text-[9px] text-fuchsia-300 text-center">💖 綁定 {g.players[me.bindTo].name}</div>}
+                    {me.monkeyMark && <div className="text-[9px] text-amber-300 text-center">🐒 猴子標記</div>}
+                    {me.immune && <div className="text-[9px] text-cyan-300 text-center"><i className="fa-solid fa-shield-halved"></i> 免疫</div>}
+                    {hints.tenpai.length > 0 && (
+                        <div className="mt-1 w-[78px] flex flex-col items-start">
+                            <div className={UI.CH.tenpaiText + ' w-full !text-left flex flex-col items-start'}>
+                                <span>等待：</span>
+                                <TenpaiNames names={hints.tenpai} onPick={showGuide} />
+                            </div>
+                        </div>
+                    )}
+                </div>
+                <div className={UI.F.f37}>
+                    <div className={UI.F.f38}>
+                        {me.hand.length === 0 && <div className={UI.F.f47}>無手牌</div>}
+                        {me.hand.map((c, i) => {
+                            const isSelected = ui.sel === i;
+                            const hh = hints.cards[i] || {};
+                            const hintCls = hh.canWin ? ' hand-win' : hh.enables ? ' hand-tenpai' : '';
+                            return (
+                                <div key={c.uid} data-uid={c.uid}
+                                    className={'relative shrink-0 ' + (isSelected ? 'selected ' : '') + hintCls}
+                                    style={{ width: CARD_FACE_W, height: CARD_FACE_H }}
+                                    {...bindLongPress(
+                                        () => patch({ modal: { type: 'card', c, after: hh.after } }),
+                                        () => (canPlay || returning) && patch({ sel: isSelected ? null : i })
+                                    )}>
+                                    {hh.canWin && <span className={UI.CH.tagWin}>可勝利</span>}
+                                    {!hh.canWin && hh.enables && <span className={UI.CH.tagTenpai}>額外叫糊</span>}
+                                    <UnifiedCardFace c={c} scale={1} selected={isSelected} />
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+                <div className={UI.F.f62}>
+                    <button className={UI.CH.act({ enabled: mainBtn.on })} disabled={!mainBtn.on} onClick={mainBtn.run}>{mainBtn.label}</button>
+                    <button className={UI.CH.act({ enabled: canTake })} disabled={!canTake} onClick={() => patch({ modal: { type: 'center', pick: true } })}>拿暗牌</button>
+                </div>
+            </footer>
+
+            {m && m.type === 'rules' && <RulesModal onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'log' && <LogModal g={g} onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'deck' && <DeckModal g={g} onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'discard' && <DiscardModal g={g} onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'card' && <CardDetail c={m.c} after={m.after} onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'guide' && <GuideModal name={m.name} onClose={() => patch({ modal: null })} />}
+            {m && m.type === 'center' && <CenterModal g={g} pick={m.pick} onClose={() => patch({ modal: null })} onTake={i => { patch({ modal: null }); act({ type: 'take', slot: i }); }} />}
+            {m && m.type === 'pk' && (
+                <Modal title="南瓜王" onClose={() => patch({ modal: null })}>
+                    <div className={UI.CH.m04}>{g.discard.some(c => c.id === 'PUMPKIN') ? '✅ 南瓜已出現：同時打出南瓜王與骷髏／無頭騎士即可獲勝！' : '同時打出南瓜王與骷髏／無頭騎士（南瓜出現後同時打出即獲勝；目前尚未出現南瓜，不會獲勝）。'}</div>
+                    <div className={UI.CH.m05}>
+                        {m.comps.map(x => <button key={x.i} className={UI.CH.btn} onClick={() => { patch({ modal: null }); act({ type: 'play', handIndex: m.pkIdx, companionIndex: x.i }); }}>南瓜王＋{x.c.n}　同時打出</button>)}
+                        <button className={UI.CH.btnGhost} onClick={() => { patch({ modal: null }); act({ type: 'play', handIndex: m.solo }); }}>只打出【{(me.hand[m.solo] || {}).n}】</button>
+                    </div>
+                </Modal>
+            )}
+            {g.prompt && g.prompt.playerId === HUMAN && !g.gameOver && (
+                <BackCtx.Provider value={canUndo && !['minotaurSwap', 'seaMonster', 'frankenstein'].includes(g.prompt.type) ? () => { patch({ sel: null, modal: null }); onUndo(); } : null}>
+                    <PromptDialog g={g} pr={g.prompt} dispatch={dispatch} />
+                </BackCtx.Provider>)}
+            {g.gameOver && g.settlement && !ui.settleDone && <SettlementAnim g={g} speed={speed} onDone={() => patch({ settleDone: true })} />}
+            {g.gameOver && (!g.settlement || ui.settleDone) && !ui.overDismissed && <GameOverModal g={g} onNew={onNew} onNext={onNext} onClose={() => patch({ overDismissed: true })} />}
+            {ui.peek && <CardDetail c={ui.peek} onClose={() => patch({ peek: null })} />}
+        </PeekCtx.Provider>
+    );
+}
+
+// AI 回合開始時必須先被玩家點擊放行（以 turnNo 記錄）；AI 回合中途的抽牌／出牌／彈窗不再需要點擊
+const needsAck = (s, ack) => !s.gameOver && !s.prompt && s.players[s.currentTurn].isAI && ack !== s.turnNo;
+// ── 圖鑑排序：♠ → ♣ → ♥ → ♦，同花色 1→13，再 0 點小丑，最後道具 ──
+function getSortedGuideCards() {
+    // 花色順序：♠ → ♥ → ♣ → ♦；排序：先數字再花色
+    const suitRank = { spade: 0, heart: 1, club: 2, diamond: 3 };
+    const ALL_SUITS = ['spade', 'heart', 'club', 'diamond'];
+    const monsters = [];
+    // 骨頭／喪屍：拆成 4 花色各一張獨立顯示
+    E.CARD_DEFS.forEach(d => {
+        if (d.id === 'ZOMBIE' || d.id === 'SKELETON') {
+            ALL_SUITS.forEach(suit => monsters.push({ ...d, suit }));
+        } else {
+            monsters.push({ ...d });
+        }
+    });
+    monsters.sort((a, b) => {
+        const va = a.v || 0, vb = b.v || 0;
+        if (va !== vb) return va - vb;
+        const ra = a.suit != null ? suitRank[a.suit] : 4;
+        const rb = b.suit != null ? suitRank[b.suit] : 4;
+        if (ra !== rb) return ra - rb;
+        return (a.n || '').localeCompare(b.n || '', 'zh');
+    });
+    const jokers = [E.SPECIALS.RED_JOKER, E.SPECIALS.BLUE_JOKER];
+    const items = [E.SPECIALS.MOON, E.SPECIALS.PUMPKIN, E.SPECIALS.BLOOD, E.SPECIALS.CLOUD, E.SPECIALS.NEEDLE].filter(Boolean);
+    return [...monsters, ...jokers, ...items];
+}
+
+function BottomBar({ tab, onTab }) {
+    const items = [
+        { id: 'tab1', label: '?', icon: null },
+        { id: 'tutorial', label: '教學', icon: 'fa-solid fa-book-open' },
+        { id: 'start', label: '開始遊戲', icon: 'fa-solid fa-play' },
+        { id: 'cards', label: '卡牌', icon: 'fa-solid fa-layer-group' },
+        { id: 'tab5', label: '?', icon: null },
+    ];
+    return (
+        <nav className="shrink-0 h-[58px] border-t border-amber-500/30 flex items-stretch z-50" style={{ background: "#020617" }}>
+            {items.map(it => {
+                const on = tab === it.id;
+                return (
+                    <button key={it.id} type="button" onClick={() => onTab(it.id)}
+                        className={`flex-1 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-colors ${on ? 'text-amber-300' : 'text-slate-500'}`}>
+                        {it.icon
+                            ? <i className={`${it.icon} text-[15px] ${on ? 'text-amber-300' : 'text-slate-500'}`}></i>
+                            : <span className={`text-[16px] font-black leading-none ${on ? 'text-amber-300' : 'text-slate-600'}`}>?</span>}
+                        <span className={`text-[10px] font-bold leading-none ${on ? 'text-amber-200' : 'text-slate-500'}`}>{it.label}</span>
+                    </button>
+                );
+            })}
+        </nav>
+    );
+}
+
+function StartScreen({ onStart }) {
+    const [dark, setDark] = useState(true);
+    return (
+        <div className="h-full flex flex-col items-center justify-center px-3 relative overflow-hidden"
+            style={{
+                backgroundColor: '#020617',
+                backgroundImage: "linear-gradient(rgba(2,6,23,0.50), rgba(2,6,23,0.50)), url('photo/cover.jpg')",
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+                backgroundRepeat: 'no-repeat',
+            }}>
+            <div className={UI.CH.startTitle + ' relative z-10'}>群魔</div>
+            <div className={UI.CH.startSub + ' relative z-10'}>單機版：你 vs AI　先取得 2 小局勝利者贏得比賽</div>
+            <div className="flex gap-2 mt-5 relative z-10">
+                <button className={dark ? UI.CH.btn : UI.CH.btnGhost} onClick={() => setDark(true)}>暗牌模式</button>
+                <button className={!dark ? UI.CH.btn : UI.CH.btnGhost} onClick={() => setDark(false)}>全明牌模式</button>
+            </div>
+            <div className={UI.CH.startSub + ' relative z-10'}>{dark ? '看不到對手手牌' : '對手手牌全部公開（測試用）'}；選擇人數開始</div>
+            <div className="flex gap-2 mt-4 relative z-10">
+                {[3, 4, 5, 6].map(n => <button key={n} className={UI.CH.btn} onClick={() => onStart(n, dark)}>{n} 人</button>)}
+            </div>
+        </div>
+    );
+}
+
+function PlaceholderTab({ label }) {
+    return (
+        <div className="h-full flex flex-col items-center justify-center bg-slate-950/85 px-4">
+            <div className="text-4xl font-black text-slate-600 mb-3">?</div>
+            <div className="text-sm font-bold text-slate-400">{label}</div>
+            <div className="text-[11px] text-slate-500 mt-2">即將推出</div>
+        </div>
+    );
+}
+
+function galleryCardKind(c) {
+    if (c.id === 'RED_JOKER' || c.id === 'BLUE_JOKER') return 'joker';
+    if (c.id === 'MOON' || c.id === 'PUMPKIN' || c.id === 'BLOOD' || c.id === 'CLOUD' || c.id === 'NEEDLE') return 'item';
+    return c.suit || 'none';
+}
+
+// 與手牌相同結構（cd-num / cd-title / cd-desc）；強制 130:173 比例，避免 cover 裁切
+function GalleryCardFace({ c }) {
+    // 圖鑑欄寬約 120：scale = 120/130
+    const scale = 120 / CARD_FACE_W;
+    return <UnifiedCardFace c={c} scale={scale} />;
+}
+
+function CardGalleryReal() {
+    const [peek, setPeek] = useState(null);
+    const [suitFilter, setSuitFilter] = useState('all');
+    const [valFilter, setValFilter] = useState('all');
+    const [openFilter, setOpenFilter] = useState(null); // null | 'suit' | 'val'
+    const list = React.useMemo(() => getSortedGuideCards(), []);
+
+    const filtered = React.useMemo(() => {
+        return list.filter(c => {
+            const kind = galleryCardKind(c);
+            if (suitFilter !== 'all' && kind !== suitFilter) return false;
+            const v = c.v != null ? c.v : 0;
+            if (valFilter !== 'all' && v !== Number(valFilter)) return false;
+            return true;
+        });
+    }, [list, suitFilter, valFilter]);
+
+    // 分組：先數字（1–13），再小丑、道具；同數字內已依 ♠♥♣♦ 排好
+    const groups = React.useMemo(() => {
+        const byVal = new Map();
+        const jokers = [], items = [];
+        filtered.forEach(c => {
+            const kind = galleryCardKind(c);
+            if (kind === 'joker') jokers.push(c);
+            else if (kind === 'item') items.push(c);
+            else {
+                const v = c.v != null ? c.v : 0;
+                if (!byVal.has(v)) byVal.set(v, []);
+                byVal.get(v).push(c);
+            }
+        });
+        const out = [...byVal.keys()].sort((a, b) => a - b).map(v => ({
+            key: 'v' + v,
+            title: String(v),
+            cls: 'text-amber-300 gothic-num',
+            cards: byVal.get(v),
+        }));
+        if (jokers.length) out.push({ key: 'joker', title: '小丑（0）', cls: 'text-amber-300', cards: jokers });
+        if (items.length) out.push({ key: 'item', title: '道具牌', cls: 'text-slate-300', cards: items });
+        return out;
+    }, [filtered]);
+
+    const suitOpts = [
+        { id: 'all', label: '全部花色' },
+        { id: 'spade', label: '♠ 黑桃' },
+        { id: 'heart', label: '♥ 紅心' },
+        { id: 'club', label: '♣ 梅花' },
+        { id: 'diamond', label: '♦ 方塊' },
+        { id: 'joker', label: '小丑' },
+        { id: 'item', label: '道具' },
+    ];
+    const valOpts = [{ id: 'all', label: '全部點數' }].concat(
+        Array.from({ length: 14 }, (_, i) => ({ id: String(i), label: String(i) }))
+    );
+    const suitLabel = (suitOpts.find(o => o.id === suitFilter) || suitOpts[0]).label;
+    const valLabel = (valOpts.find(o => o.id === valFilter) || valOpts[0]).label;
+
+    const hasFilter = suitFilter !== 'all' || valFilter !== 'all';
+    const filterBtn = (active, label, onClick, opts = {}) => (
+        <button type="button" onClick={onClick}
+            className={`flex-1 min-w-0 h-[32px] rounded-md border text-[11px] font-black active:scale-95 flex items-center justify-center gap-0.5 px-1 ${
+                active ? 'bg-amber-500/20 border-amber-400/70 text-amber-200' : 'bg-slate-800 border-slate-600 text-slate-200'
+            }`}>
+            <span className="truncate">{label}</span>
+            {opts.chevron !== false && <i className="fa-solid fa-chevron-down text-[9px] opacity-70 shrink-0"></i>}
+        </button>
+    );
+
+    return (
+        <div className="h-full flex flex-col relative" style={{ background: "#020617" }}>
+            <div className="shrink-0 px-2 pt-2 pb-1 space-y-1.5" style={{ background: "#020617" }}>
+                <div className="flex items-baseline justify-between px-1">
+                    <div className="text-sm font-black text-amber-300">卡牌圖鑑</div>
+                    <div className="text-[10px] text-slate-500">{filtered.length} 張</div>
+                </div>
+                <div className="flex gap-1.5">
+                    {filterBtn(valFilter !== 'all' || openFilter === 'val', valLabel === '全部點數' ? '數字' : ('點數 ' + valLabel), () => setOpenFilter(openFilter === 'val' ? null : 'val'))}
+                    {filterBtn(suitFilter !== 'all' || openFilter === 'suit', suitFilter === 'all' ? '花色' : suitLabel, () => setOpenFilter(openFilter === 'suit' ? null : 'suit'))}
+                    {filterBtn(hasFilter, '清除', () => { setSuitFilter('all'); setValFilter('all'); setOpenFilter(null); }, { chevron: false })}
+                </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-none px-2 pt-1 pb-2 space-y-3" onClick={() => openFilter && setOpenFilter(null)}>
+                {groups.length === 0 && (
+                    <div className="text-center text-slate-500 text-xs py-10">沒有符合條件的牌</div>
+                )}
+                {groups.map(g => (
+                    <div key={g.key}>
+                        <div className={`text-[11px] font-black mb-1 sticky top-0 py-0.5 z-10 ${g.cls}`} style={{ background: "#020617" }}>{g.title}</div>
+                        <div className="grid grid-cols-3 gap-2">
+                            {g.cards.map(c => (
+                                <div key={(c.id || c.n) + '-' + (c.suit || '')}
+                                    className="w-full flex justify-center active:scale-95"
+                                    style={{ WebkitTapHighlightColor: 'transparent' }}
+                                    {...bindLongPress(() => setPeek(c), null)}>
+                                    <GalleryCardFace c={c} />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {/* 上方下拉面板（緊貼 filter 按鈕下方）+ 不透明遮罩 */}
+            {openFilter && (
+                <div className="absolute inset-0 z-40" onClick={() => setOpenFilter(null)}>
+                    <div className="absolute inset-0 bg-slate-950/90" />
+                    <div className="absolute inset-x-0 top-0 px-2 pt-[72px]" onClick={e => e.stopPropagation()}>
+                        <div className="rounded-xl border border-amber-500/40 bg-slate-950 shadow-2xl p-3">
+                            <div className="text-[10px] font-black text-slate-400 mb-2">
+                                {openFilter === 'suit' ? '選擇花色' : '選擇點數'}
+                            </div>
+                            <div className={openFilter === 'val' ? 'grid grid-cols-5 gap-1.5' : 'grid grid-cols-2 gap-1.5'}>
+                                {(openFilter === 'suit' ? suitOpts : valOpts).map(o => {
+                                    const on = openFilter === 'suit' ? suitFilter === o.id : valFilter === o.id;
+                                    return (
+                                        <button key={o.id} type="button"
+                                            onClick={() => {
+                                                if (openFilter === 'suit') setSuitFilter(o.id);
+                                                else setValFilter(o.id);
+                                                setOpenFilter(null);
+                                            }}
+                                            className={`h-[40px] rounded-md border text-[13px] font-black active:scale-95 ${
+                                                on ? 'bg-amber-500 border-amber-200 text-slate-950' : 'bg-slate-800 border-slate-600 text-slate-200'
+                                            }`}>
+                                            {o.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <button type="button" className={UI.CH.btnGhost + ' w-full mt-3'} onClick={() => setOpenFilter(null)}>關閉</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {peek && <CardDetail c={peek} onClose={() => setPeek(null)} />}
+        </div>
+    );
+}
+
+
+const TUTORIAL_STEPS = [
+    {
+        title: '歡迎來到群魔',
+        body: '這是一款以妖怪牌為核心的對戰遊戲。目標：比對手更快達成某張牌的「勝利條件」，搶先獲得小局勝利。比賽通常先取得 2 小局勝即可。',
+    },
+    {
+        title: '手牌與面前區',
+        body: '每人會有手牌（只有自己能完整運用）與面前區（大家都看得到）。多數勝利條件看的是「面前區」的組合；打出的牌會進入面前區並觸發效果。',
+    },
+    {
+        title: '回合：抽牌 → 出牌',
+        body: '輪到你時先抽牌（或拿中央暗牌並放回一張），再選一張手牌打出。打出後會結算該牌效果，然後換下一位。有些牌能讓你獲得「額外回合」。',
+    },
+    {
+        title: '叫糊（等待）',
+        body: '當你的面前區已接近某張牌的勝利條件時，會顯示「等待：某某牌」。這代表再打出對應的牌就有機會直接獲勝。可點名稱查看該牌條件。',
+    },
+    {
+        title: '道具牌：南瓜／月亮／鮮血',
+        body: '抽到這三張會立刻棄掉並通常再抽或給額外回合。它們是特殊勝利的觸發器：例如南瓜與南瓜王組合、月亮與狼人、鮮血與吸血鬼。',
+    },
+    {
+        title: '紅藍與小丑',
+        body: '♥♦ 與紅小丑偏紅；♠♣ 與藍小丑偏藍。部分牌要求「最多紅色／藍色」。紅／藍小丑可複製同色面前牌的效果，是翻盤關鍵。',
+    },
+    {
+        title: '開始實戰前',
+        body: '建議先到「卡牌」圖鑑瀏覽各牌的勝利條件與效果。正式對局可選暗牌模式（較有資訊戰）或全明牌（較好學習）。準備好就按下方開始練習！',
+    },
+];
+
+function TutorialScreen({ onPractice }) {
+    const [step, setStep] = useState(0);
+    const s = TUTORIAL_STEPS[step];
+    const last = step >= TUTORIAL_STEPS.length - 1;
+    return (
+        <div className="h-full flex flex-col px-3 pt-4 pb-3" style={{ background: '#020617' }}>
+            <div className="text-sm font-black text-amber-300 mb-1">教學關卡</div>
+            <div className="text-[10px] text-slate-500 mb-3">步驟 {step + 1} / {TUTORIAL_STEPS.length}</div>
+            <div className="flex gap-1 mb-4">
+                {TUTORIAL_STEPS.map((_, i) => (
+                    <div key={i} className={`h-1 flex-1 rounded-full ${i <= step ? 'bg-amber-400' : 'bg-slate-700'}`} />
+                ))}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-none">
+                <div className="rounded-xl border border-amber-500/30 bg-slate-900/80 p-4">
+                    <div className="text-base font-black text-amber-200 mb-2">{s.title}</div>
+                    <div className="text-[13px] leading-relaxed text-slate-300 whitespace-pre-wrap">{s.body}</div>
+                </div>
+                <div className="mt-3 text-[11px] text-slate-500 leading-relaxed">
+                    小提示：對局中點任何牌上的「i」或牌面，可查看詳細效果與勝利條件。
+                </div>
+            </div>
+            <div className="shrink-0 flex gap-2 pt-3">
+                <button type="button" className={UI.CH.btnGhost + ' flex-1'} disabled={step === 0}
+                    onClick={() => setStep(x => Math.max(0, x - 1))}>上一步</button>
+                {!last ? (
+                    <button type="button" className={UI.CH.btn + ' flex-1'}
+                        onClick={() => setStep(x => Math.min(TUTORIAL_STEPS.length - 1, x + 1))}>下一步</button>
+                ) : (
+                    <button type="button" className={UI.CH.btn + ' flex-1'} onClick={onPractice}>開始練習（3 人暗牌）</button>
+                )}
+            </div>
+        </div>
+    );
+}
+
+function HomeShell({ onStart }) {
+    const [tab, setTab] = useState('start');
+    return (
+        <div className="absolute inset-0 z-[140] flex flex-col" style={{ background: "#020617" }}>
+            <div className="flex-1 min-h-0 relative overflow-hidden" style={{ background: "#020617" }}>
+                {tab === 'start' && <StartScreen onStart={onStart} />}
+                {tab === 'tutorial' && <TutorialScreen onPractice={() => onStart(3, true)} />}
+                {tab === 'cards' && <CardGalleryReal />}
+                {tab === 'tab1' && <PlaceholderTab label="功能一" />}
+                {tab === 'tab5' && <PlaceholderTab label="功能五" />}
+            </div>
+            <BottomBar tab={tab} onTab={setTab} />
+        </div>
+    );
+}
+
+function App() {
+    const gameRef = useRef(null);
+    const ackRef = useRef(-1); // 已點擊放行的回合序號：AI 回合必須先被放行才會行動
+    const undoRef = useRef([]); // 真人行動前的狀態快照：選擇彈窗的「返回上一步」
+    const [tick, setTick] = useState(0);
+    const [speed, setSpeed] = useState(1);
+    const [toast, setToast] = useState('');
+    const [gid, setGid] = useState(0);
+    const [scale, setScale] = useState(1);
+    const bump = () => setTick(t => t + 1);
+    useEffect(() => {
+        const f = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
+        f(); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
+    }, []);
+    const introLockRef = useRef(false);
+    const start = (n, dark) => {
+        setGid(x => x + 1);
+        ackRef.current = -1; undoRef.current = [];
+        introLockRef.current = true;
+        gameRef.current = E.newGame(Array.from({ length: n }, (_, i) => ({ name: NAMES[i], isAI: i !== HUMAN })), { darkMode: dark });
+        setToast(''); bump();
+    };
+    const nextRound = () => { // 下一小局：沿用玩家、勝場與模式
+        const nx = E.nextRound(gameRef.current);
+        if (!nx) return;
+        setGid(x => x + 1);
+        ackRef.current = -1; undoRef.current = [];
+        introLockRef.current = true;
+        gameRef.current = nx;
+        setToast(''); bump();
+    };
+    const dispatch = a => {
+        const snap = structuredClone(gameRef.current);
+        const r = E.act(gameRef.current, HUMAN, a);
+        if (!r.ok) { setToast(r.error); setTimeout(() => setToast(''), 2200); }
+        else {
+            setToast('');
+            const s2 = gameRef.current;
+            if (s2.prompt && s2.prompt.playerId === HUMAN && !s2.gameOver) undoRef.current.push(snap); else undoRef.current = [];
+        }
+        bump(); return r;
+    };
+    const undo = () => { const snap = undoRef.current.pop(); if (!snap) return; gameRef.current = snap; setToast(''); bump(); };
+    useEffect(() => { // AI 與電腦座位的自動行動
+        const s = gameRef.current;
+        if (!s || s.gameOver) return;
+        if (introLockRef.current) return; // 開局洗牌／發牌動畫中
+        const owner = s.prompt ? s.players[s.prompt.playerId] : s.players[s.currentTurn];
+        if (!owner.isAI) return;
+        if (needsAck(s, ackRef.current)) return; // 等待玩家點擊「繼續」
+        const t = setTimeout(() => { const r = E.aiStep(s); if (!r.ok) { console.error('AI 錯誤：', r.error); return; } bump(); }, 750 / speed);
+        return () => clearTimeout(t);
+    }, [tick, speed]);
+    const g = gameRef.current;
+    const awaiting = g && needsAck(g, ackRef.current) ? g.players[g.currentTurn].name : null;
+    const onContinue = () => { ackRef.current = gameRef.current.turnNo; bump(); };
+    return (
+        <div className={UI.root.r01} style={{ background: '#020617' }}>
+            <div id="chaos-stage" className={UI.root.r02} style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, transformOrigin: 'center center', background: '#020617', boxShadow: 'none', border: 'none' }}>
+                {g && <video className="table-bg-video" src="video/bg.mp4" autoPlay loop muted playsInline preload="auto"></video>}
+                {g ? <Table key={gid} g={g} dispatch={dispatch} onNew={() => { gameRef.current = null; bump(); }} onNext={nextRound} speed={speed} setSpeed={setSpeed} toast={toast} awaiting={awaiting} onContinue={onContinue} canUndo={undoRef.current.length > 0} onUndo={undo} onIntroDone={() => { introLockRef.current = false; bump(); }} />
+                    : <HomeShell onStart={start} />}
+            </div>
+        </div>
+    );
+}
+// ── 進場前預載：video/bg.mp4 與 photo/ 內所有圖片都載入完才進場 ──
+const PRELOAD_IMAGES = ['cover', 'card', 'cardb', 'cards', '狼card', '吸card', '女card', '科card'].map(n => `photo/${n}.jpg`)
+    .concat([0, 1, 2, 3, 4, 5].map(i => window.AVATAR_URL(i)));
+const PRELOAD_VIDEO = 'video/bg.mp4';
+function Boot() {
+    const [done, setDone] = useState(0);
+    const [ready, setReady] = useState(false);
+    const total = PRELOAD_IMAGES.length + 1;
+    useEffect(() => {
+        let alive = true, count = 0;
+        const hit = () => { count++; if (alive) { setDone(count); if (count >= total) setReady(true); } };
+        PRELOAD_IMAGES.forEach(u => { const im = new Image(); im.onload = im.onerror = hit; im.src = u; });
+        const v = document.createElement('video');
+        let vd = false; const vhit = () => { if (!vd) { vd = true; hit(); } };
+        v.preload = 'auto'; v.muted = true;
+        v.addEventListener('canplaythrough', vhit); v.addEventListener('error', vhit);
+        v.src = PRELOAD_VIDEO; v.load();
+        const to = setTimeout(() => { if (alive) setReady(true); }, 30000); // 保險：最久等 30 秒
+        return () => { alive = false; clearTimeout(to); };
+    }, []);
+    if (!ready) return (
+        <div className="fixed inset-0 flex flex-col items-center justify-center bg-slate-950 text-amber-300">
+            <div className={UI.CH.startTitle}>群魔</div>
+            <div className="mt-4 w-56 h-1.5 rounded-full bg-slate-800 overflow-hidden"><div className="h-full bg-amber-400 transition-all" style={{ width: `${Math.round(done / total * 100)}%` }}></div></div>
+            <div className="mt-2 text-xs text-slate-400">載入中… {Math.round(done / total * 100)}%</div>
+        </div>
+    );
+    return <App />;
+}
+window.__Chaos = { App, Table, needsAck };
+if (document.getElementById('root')) ReactDOM.createRoot(document.getElementById('root')).render(<Boot />);
+
+    </script>
+</body>
+</html>

@@ -125,11 +125,11 @@ const CARD_GUIDE = [
     { id: 'PUMPKIN', n: '南瓜', victory: '無。', effect: '出現在牌庫中間 1/3。抽到時直接棄掉並補抽。南瓜王勝利條件之一。' },
     { id: 'BLOOD', n: '鮮血', victory: '無。', effect: '出現在牌庫最後 1/3。抽到時直接棄掉並補抽。召喚吸血鬼條件之一。' }
 ];
-const HOLD3_NOTE = '（打出那回合算第１輪；被移動後在新玩家面前重新計算；被棄掉則消失）';
+const HOLD3_NOTE = '（每個玩家回合只計一輪，額外回合不重複計算，於輪到下個玩家前結算；打出那回合算第１輪；被移動後在新玩家面前重新計算；被棄掉則消失）';
 const NEW_GUIDE = {
-    CTHULHU: { victory: '面前持有克蘇魯滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己每個正常回合結束前額外獲得一回合（額外回合本身不會再觸發）。' },
-    HELL_LORD: { victory: '面前持有地獄領主滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己每個正常回合結束前，可選擇任意玩家面前一張牌棄掉。' },
-    SLIP: { victory: '面前持有滑飄滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己每個正常回合結束前，可移動任意玩家面前一張牌，但不能移動到自己面前。' },
+    CTHULHU: { victory: '面前持有克蘇魯滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合結束後額外獲得一回合；若有其他額外回合的牌，先觸發它們，最後才觸發克蘇魯。每個玩家回合只觸發一次。' },
+    HELL_LORD: { victory: '面前持有地獄領主滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合（含額外回合）全部結束、輪到下個玩家前，可選擇任意玩家面前一張牌棄掉（每個玩家回合只觸發一次）。' },
+    SLIP: { victory: '面前持有滑飄滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合（含額外回合）全部結束、輪到下個玩家前，可移動任意玩家面前一張牌，但不能移動到自己面前（每個玩家回合只觸發一次）。' },
     DEATH: { victory: '面前持有閻王滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，持有者面前除閻王以外的牌不受任何卡牌效果影響（不能被棄掉、移動、偷取或指定）。' },
     DRAGON: { victory: '打出前，自己面前區至少有１張♥牌，而且你是場上面前區最少♥牌的玩家（平手也算）。', effect: '每位玩家棄掉一張紅色牌，有多張時玩家自己選棄哪張。' },
     TROLL: { victory: '打出前，自己面前區至少有２張♠牌，而且你是場上面前區最多♠牌的玩家（平手也算）。', effect: '從別人面前區選一張放到自己面前。' },
@@ -159,12 +159,18 @@ function getGuessTargets(p) {
         player.id !== p.id && player.hand.length > 0 && !player.immune);
 }
 function getHellLordTargets(p) { return getGuessTargets(p); }
+// ===== 花式限定：3-4 人場只用 2 種花式、5-6 人場只用 3 種花式（整場比賽固定，存於 match.suits）=====
+const suitNeed = n => (n <= 4 ? 2 : 3);
+const suitsOf = s => (s && s.match && s.match.suits && s.match.suits.length) ? s.match.suits : SUITS;
+const isMultiSuitId = id => id === 'ZOMBIE' || id === 'SKELETON'; // 喪屍／骷髏：每種花式各 1 張
+const defInPlay = (def, s) => isMultiSuitId(def.id) || suitsOf(s).includes(def.suit);
 function isDark() { return !!(state && state.match && state.match.darkMode); }
 // 尚未公開的牌（扣除棄牌、所有面前牌及該玩家自己的手牌），供骷髏／地獄領主猜牌參考
 function unplayedCards(s, player) {
     const remaining = new Map();
     CARD_DEFS.forEach(def => {
-        const count = (def.id === 'ZOMBIE' || def.id === 'SKELETON') ? 4 : 1;
+        if (!defInPlay(def, s)) return; // 本場沒有的花式不列入
+        const count = isMultiSuitId(def.id) ? suitsOf(s).length : 1;
         remaining.set(`${def.n}|${def.v}`, { name: def.n, value: def.v, count });
     });
     [SPECIALS.RED_JOKER, SPECIALS.BLUE_JOKER].forEach(c => remaining.set(`${c.n}|${c.v}`, { name: c.n, value: c.v, count: 1 }));
@@ -416,6 +422,7 @@ function getTenpaiInfo(p, includeAlien = true) {
 
     CARD_DEFS.forEach(def => {
         if (def.id === 'ZOMBIE') return;
+        if (!defInPlay(def, state)) return; // 本場沒有的牌不會叫糊
         if (!includeAlien && def.id === 'ALIEN') return;
         if (visibleTitles.has(def.n)) return; 
         if (checkWin(def.n, def.v)) tenpaiList.push(def.n);
@@ -424,7 +431,7 @@ function getTenpaiInfo(p, includeAlien = true) {
     const visibleZombies = state.discard.filter(c => c.id === 'ZOMBIE').length +
         state.players.reduce((count, player) =>
             count + player.front.filter(c => c.id === 'ZOMBIE').length, 0);
-    if (visibleZombies < 4 && checkWin('喪屍', 2)) {
+    if (visibleZombies < suitsOf(state).length && checkWin('喪屍', 2)) {
         tenpaiList.push('喪屍');
     }
 
@@ -434,7 +441,7 @@ function getTenpaiInfo(p, includeAlien = true) {
     if (!jokerSeen('RED_JOKER') && front.some(c => c.id === 'BLUE_JOKER')) tenpaiList.push('紅小丑');
     if (!jokerSeen('BLUE_JOKER') && front.some(c => c.id === 'RED_JOKER')) tenpaiList.push('藍小丑');
 
-    if (!visibleTitles.has('吸血鬼')) {
+    if (suitsOf(state).includes('heart') && !visibleTitles.has('吸血鬼')) {
         const hasBlood = state.discard.some(c => c.id === 'BLOOD');
         const frontValue = p.front.reduce((sum, c) => sum + (c.v || 0), 0);
         if (hasBlood && frontValue === 0) tenpaiList.push('吸血鬼');
@@ -829,21 +836,27 @@ function newGame(specs, opts) {
     opts = opts || {};
     uidSeq = 0;
     const prev = opts.match;
+    // 本場比賽的花式：沿用上一局 → 玩家指定（種數須符合人數）→ 隨機
+    const need = suitNeed(specs.length);
+    let suits = prev && prev.suits && prev.suits.length ? prev.suits.slice() : null;
+    if (!suits && Array.isArray(opts.suits)) { const u = SUITS.filter(x => opts.suits.includes(x)); if (u.length === need) suits = u; }
+    if (!suits) { const pick = shuffle(SUITS.slice()).slice(0, need); suits = SUITS.filter(x => pick.includes(x)); }
     const match = prev
-        ? { wins: prev.wins.slice(), round: prev.round + 1, target: prev.target, darkMode: prev.darkMode, finished: false, champions: [] }
-        : { wins: specs.map(() => 0), round: 1, target: opts.target || 2, darkMode: opts.darkMode !== false, finished: false, champions: [] };
+        ? { wins: prev.wins.slice(), round: prev.round + 1, target: prev.target, darkMode: prev.darkMode, suits, finished: false, champions: [] }
+        : { wins: specs.map(() => 0), round: 1, target: opts.target || 2, darkMode: opts.darkMode !== false, suits, finished: false, champions: [] };
     state = {
         match,
         players: [], deck: [], discard: [], centerCards: [], centerTouched: [[], [], []], reserves: [],
-        currentTurn: 0, turnNo: 0, gameOver: false, winners: [], extraTurn: false, reserveDrawOk: false,
+        currentTurn: 0, turnNo: 0, gameOver: false, winners: [], extraTurn: false, cthulhuUsed: false, reserveDrawOk: false,
         phase: 'DRAW', prompt: null, pendingSlot: null, skipFrankensteinOnce: false,
         initialDeckSize: 0, log: [], unported: []
     };
     let deck = [];
     CARD_DEFS.forEach(def => {
-        const count = (def.id === 'ZOMBIE' || def.id === 'SKELETON') ? 4 : 1;
+        const count = isMultiSuitId(def.id) ? 4 : 1;
         for (let i = 0; i < count; i++) {
-            const suit = (def.id === 'ZOMBIE' || def.id === 'SKELETON') ? SUITS[i] : def.suit;
+            const suit = isMultiSuitId(def.id) ? SUITS[i] : def.suit;
+            if (!suits.includes(suit)) continue; // 不在本場花式內的牌不入局
             deck.push({ ...def, suit: suit || null, uid: 'c' + (uidSeq++) });
         }
     });
@@ -853,15 +866,23 @@ function newGame(specs, opts) {
     const pumpkin = { ...SPECIALS.PUMPKIN, uid: 'pumpkin' };
     const blood = { ...SPECIALS.BLOOD, uid: 'blood' };
     shuffle(deck);
-    state.centerCards = [vampire, { ...SPECIALS.RED_JOKER, uid: 'red-joker' }, { ...SPECIALS.BLUE_JOKER, uid: 'blue-joker' }];
+    // 沒有吸血鬼（♥ 不在本場）→ 暗牌的那一格隨機用一張角色牌補回（南瓜王不能放暗牌，故排除）
+    let centerChar = vampire;
+    if (!centerChar) { const k = deck.findIndex(c => c.id !== 'PUMPKIN_KING'); if (k !== -1) centerChar = deck.splice(k, 1)[0]; }
+    state.centerCards = [centerChar, { ...SPECIALS.RED_JOKER, uid: 'red-joker' }, { ...SPECIALS.BLUE_JOKER, uid: 'blue-joker' }];
     state.reserves = Array.from({ length: Math.max(0, specs.length - 1) }, () => deck.pop()); // 備用牌數 = 玩家數 - 1
     const n = deck.length, base = Math.floor(n / 3), rem = n % 3;
     // 除不盡時餘數優先加到最後 1/3（bot），其次中間 1/3（mid）：餘1 → base,base,base+1；餘2 → base,base+1,base+1
     const midLen = base + (rem === 2 ? 1 : 0);
     const top = deck.slice(0, base), mid = deck.slice(base, base + midLen), bot = deck.slice(base + midLen);
-    top.push(werewolf); shuffle(top);
-    mid.push(pumpkin); shuffle(mid);
-    bot.push(moon, blood); shuffle(bot);
+    // 沒有狼人 → 連月亮一併拿走；沒有吸血鬼 → 連鮮血一併拿走；沒有南瓜王 → 連南瓜一併拿走（骷髏／無頭騎士也就無法靠南瓜王勝利）
+    if (werewolf) top.push(werewolf);
+    shuffle(top);
+    if (suits.includes('club')) mid.push(pumpkin);
+    shuffle(mid);
+    if (werewolf) bot.push(moon);
+    if (vampire) bot.push(blood);
+    shuffle(bot);
     state.deck = [...bot, ...mid, ...top];
     state.initialDeckSize = state.deck.length;
     specs.forEach((sp, i) => {
@@ -872,6 +893,10 @@ function newGame(specs, opts) {
         state.players.push(p);
     });
     logSys('🎮 遊戲開始！');
+    logSys(`🎴 本場花式：${suits.map(x => SUIT_SYMBOLS[x]).join(' ')}（只有這些花式的牌入局）`);
+    if (!werewolf) logSys('🌙 本場沒有【狼人】，【月亮】一併移除。');
+    if (!vampire) logSys('🧛 本場沒有【吸血鬼】，【鮮血】一併移除，暗牌改放一張角色牌。');
+    if (!suits.includes('club')) logSys('🎃 本場沒有【南瓜王】，【南瓜】一併移除，【骷髏】無法靠南瓜王勝利。');
     beginTurn();
     return state;
 }
@@ -886,7 +911,7 @@ function beginTurn() {
     state.phase = 'DRAW';
 }
 // 13 號四張（新機制）的回合結束處理：計輪／勝利 → 地獄領主棄牌 → 滑飄移牌 → 克蘇魯額外回合
-// 只在「正常回合」結束時觸發（額外回合不觸發）；真人需要選擇時會暫停，回應後由 endTurn() 從 endStage 接續
+// 只在「玩家整串回合（含所有額外回合）結束、輪到下個玩家前」觸發一次；真人需要選擇時會暫停，回應後由 endTurn() 從 endStage 接續
 function endOfTurnEffects(p) {
     if (state.endStage == null) state.endStage = 0;
     for (;;) {
@@ -906,7 +931,7 @@ function endOfTurnEffects(p) {
             if (isNew('SLIP') && p.front.some(c => c.id === 'SLIP') && slipEnd(p)) return true;
         } else if (st === 3) {
             state.endStage = 4;
-            if (isNew('CTHULHU') && p.front.some(c => c.id === 'CTHULHU')) { log(`🐙 ${p.name} 面前的【克蘇魯】令其獲得額外回合！`, 'target'); state.extraTurn = true; }
+            // （克蘇魯的額外回合已改在 finishTurn() 處理：排在其他額外回合之後、13 號牌效果之前）
         } else { state.endStage = null; return false; }
         if (state.gameOver) return true;
     }
@@ -958,18 +983,32 @@ function slipEnd(p) {
     } else log(`💨 ${p.name} 的【滑飄】決定不移動。`, 'sys');
     return false;
 }
+// 回合結束順序（每個玩家回合只算一次，額外回合不會讓下面 2、3 重複觸發）：
+//  1. 其他有額外回合的牌（科學怪人等；打出時的額外回合已在 extraTurn 旗標中）→ 先進入額外回合
+//  2. 沒有其他額外回合時，面前有克蘇魯 → 最後才觸發克蘇魯的額外回合（每個玩家回合只一次）
+//  3. 沒有任何額外回合時（即輪到下個玩家前）→ 觸發 13 號牌：計輪／勝利 → 地獄領主 → 滑飄
 function endTurn() {
     if (state.gameOver) return;
+    if (state.endStage != null) { finishTurn(); return; } // 13 號牌效果的選擇回應後接續
     const p = cur();
-    if (!state.turnIsExtra && endOfTurnEffects(p)) return;
     const hasF = !state.skipFrankensteinOnce && p.front.some(c => c.id === 'FRANKENSTEIN');
     state.skipFrankensteinOnce = false;
     if (hasF) { state.prompt = { type: 'frankenstein', playerId: p.id }; state.phase = 'PROMPT'; return; }
+    finishTurn();
+}
+function finishTurn() {
+    if (state.gameOver) return;
+    const p = cur();
+    if (!state.extraTurn && state.endStage == null && !state.cthulhuUsed && isNew('CTHULHU') && p.front.some(c => c.id === 'CTHULHU')) {
+        state.cthulhuUsed = true; state.extraTurn = true;
+        log(`🐙 ${p.name} 面前的【克蘇魯】令其獲得額外回合！`, 'target');
+    }
+    if (!state.extraTurn && endOfTurnEffects(p)) return;
     advanceTurn();
 }
 function advanceTurn() {
     state.endStage = null;
-    if (!state.extraTurn) { state.currentTurn = (state.currentTurn + 1) % state.players.length; state.reserveDrawOk = false; state.turnIsExtra = false; }
+    if (!state.extraTurn) { state.currentTurn = (state.currentTurn + 1) % state.players.length; state.reserveDrawOk = false; state.turnIsExtra = false; state.cthulhuUsed = false; }
     else { log(`✨ ${cur().name} 獲得額外回合！`, 'win'); state.extraTurn = false; state.reserveDrawOk = true; state.turnIsExtra = true; } // 額外回合：牌庫為 0 時可抽 1 張備用牌補回
     beginTurn();
 }
@@ -2237,7 +2276,7 @@ function answerPrompt(a) {
             const i = p.front.findIndex(c => c.id === 'FRANKENSTEIN');
             if (i !== -1) { putToDiscard(p.front.splice(i, 1)[0], `${p.name} 棄掉面前的【科學怪人】`); state.extraTurn = true; }
         }
-        advanceTurn(); return ok();
+        finishTurn(); return ok();
     }
     const h = PROMPTS[pr.type];
     if (!h) return err('未知的 prompt');
@@ -2510,7 +2549,7 @@ function nextRound(s) {
     return newGame(s.players.map(p => ({ name: p.name, isAI: p.isAI, uid: p.uid })), { match: s.match });
 }
 const holdProgress = c => (isHold3(c) ? (c.turns || 0) + '/4' : null);
-const api = { holdProgress, CARD_DEFS, CARD_GUIDE, SUITS, SUIT_SYMBOLS, SPECIALS, newGame, nextRound, act, aiStep, setSeed, tenpaiView, handHints,
+const api = { suitNeed, holdProgress, CARD_DEFS, CARD_GUIDE, SUITS, SUIT_SYMBOLS, SPECIALS, newGame, nextRound, act, aiStep, setSeed, tenpaiView, handHints,
   unplayedCards, tenpaiIfAddFront,
   getGuessTargets: (s, p) => { state = s; return getGuessTargets(p); },
   getTenpaiInfo: (s, p) => { state = s; return getTenpaiInfo(p); },

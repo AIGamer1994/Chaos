@@ -772,6 +772,11 @@ function CenterModal({ g, pick, onTake, onClose }) {
         </Modal>
     );
 }
+// 本場入局的道具牌：沒有南瓜王(♣)就沒有南瓜、沒有狼人(♠)就沒有月亮、沒有吸血鬼(♥)就沒有鮮血
+function itemsInPlay(g) {
+    const su = (g.match && g.match.suits) || E.SUITS;
+    return [['南瓜', 'PUMPKIN', 'club'], ['月亮', 'MOON', 'spade'], ['鮮血', 'BLOOD', 'heart']].filter(x => su.includes(x[2])).map(x => [x[0], x[1]]);
+}
 function DeckModal({ g, onClose }) { // 牌庫剩餘：尚未出現的牌＋可達成的勝利條件（花式・數值・牌名 由左至右）
     const defsByName = {};
     E.CARD_DEFS.forEach(d => { defsByName[d.n] = d; });
@@ -784,12 +789,26 @@ function DeckModal({ g, onClose }) { // 牌庫剩餘：尚未出現的牌＋可�
             if (o.name === '藍小丑') return <span className={UI.CH.blue}>✦</span>;
             return <span className="text-slate-500">—</span>;
         }
-        if (d.id === 'ZOMBIE' || d.id === 'SKELETON') return <><span className={UI.CH.blue}>♠♣</span><span className={UI.CH.red}>♥♦</span></>;
+        if (d.id === 'ZOMBIE' || d.id === 'SKELETON') return <>{((g.match && g.match.suits) || E.SUITS).map(x => <span key={x} className={(x === 'heart' || x === 'diamond') ? UI.CH.red : UI.CH.blue}>{E.SUIT_SYMBOLS[x]}</span>)}</>;
         return <span className={suitCls(d)}>{sym(d) || '✦'}</span>;
     };
+    const itemList = itemsInPlay(g).map(([nm, id]) => ({ nm, id, inDeck: g.deck.some(c => c.id === id), out: g.discard.some(c => c.id === id) }));
     return (
         <Modal title={`牌庫剩餘 ${g.deck.length}｜尚未出現的牌`} onClose={onClose}>
             <div className="flex gap-2 mb-1.5 border-b border-amber-500/50 pb-1 text-[10px] font-black text-sky-300"><div className="w-[110px] shrink-0">卡牌</div><div className="flex-1">剩餘的勝利條件</div></div>
+            {itemList.map(it => {
+                const gd = GUIDE_BY_NAME[it.nm] || {};
+                return (
+                    <div key={it.id} className="flex gap-2 mb-1.5 border-b border-slate-700/60 pb-1">
+                        <div className="w-[110px] shrink-0 text-[11px] font-black text-amber-200 cursor-pointer underline decoration-dotted flex items-center gap-0.5 flex-wrap" onClick={() => peek && peek({ id: it.id, n: it.nm, v: 0 })}>
+                            <span className="text-slate-500 shrink-0">道具</span>
+                            <span className="min-w-0">{it.nm}</span>
+                            <span className="text-slate-400 shrink-0">×{it.inDeck ? 1 : 0}</span>
+                        </div>
+                        <div className="flex-1 text-[10px] leading-snug text-slate-300">{it.inDeck ? '仍在牌庫中。' : it.out ? '已出現（在棄牌堆）。' : ''}{gd.effect}</div>
+                    </div>
+                );
+            })}
             {list.map(o => {
                 const gd = GUIDE_BY_NAME[o.name] || {};
                 return (
@@ -924,6 +943,7 @@ function GameOverModal({ g, onNew, onNext, onClose }) {
         <Modal title={m.finished ? `🏆 ${champs.join('、')} 贏得整場比賽！` : win.length ? `🏆 第 ${m.round} 局勝者：${win.join('、')}` : `🏆 第 ${m.round} 局：無人勝利`}>
             <div className={UI.CH.m04}>{[...g.log].reverse().find(l => l.type === 'win' && !l.msg.startsWith('🏆 比賽結束'))?.msg}</div>
             <div className={UI.CH.m04 + ' !text-sky-300 font-black'}><MatchBar g={g} />（先取得 {m.target} 勝者贏得比賽）</div>
+            {m.suits && <div className={UI.CH.m04}>本場花式：{m.suits.map(x => <span key={x} className={(x === 'heart' || x === 'diamond') ? UI.CH.red : UI.CH.blue}>{E.SUIT_SYMBOLS[x]} </span>)}</div>}
             {g.players.map(p => (
                 <div key={p.id} className="mb-1.5 border-b border-slate-700/60 pb-1">
                     <div className="text-[11px] font-black text-sky-300">{p.name}{g.winners.includes(p.id) ? ' 🏆' : ''}　面前 {frontSum(p)} 點{p.bindTo != null && <span className="text-fuchsia-300">　💖 魅魔綁定：{g.players[p.bindTo].name}</span>}</div>
@@ -1178,11 +1198,11 @@ function Table({ g, dispatch, onNew, onNext, speed, setSpeed, toast, initialUi, 
             <div className={UI.C.c01}>
                 <div className="relative">
                     {(() => {
-                        const ITEMS = [['南瓜', 'PUMPKIN'], ['月亮', 'MOON'], ['鮮血', 'BLOOD']];
+                        const ITEMS = itemsInPlay(g); // 只列出本場有的道具牌（依花式：♣南瓜王→南瓜、♠狼人→月亮、♥吸血鬼→鮮血）
                         const got = ITEMS.filter(([, id]) => g.discard.some(c => c.id === id)).length;
                         return (<>
                             <button className={UI.C.c20} onClick={() => patch({ itemOpen: !ui.itemOpen })}>
-                                <span className={got ? UI.C.c22 : UI.C.c21}>道具牌({got}/3)</span>
+                                <span className={got ? UI.C.c22 : UI.C.c21}>道具牌({got}/{ITEMS.length})</span>
                                 <i className={'fa-solid text-slate-400 ' + (ui.itemOpen ? 'fa-chevron-up' : 'fa-chevron-down')}></i>
                             </button>
                             {ui.itemOpen && (
@@ -1433,6 +1453,12 @@ function BottomBar({ tab, onTab }) {
 
 function StartScreen({ onStart }) {
     const [dark, setDark] = useState(true);
+    const [n, setN] = useState(4);
+    const [picked, setPicked] = useState([]);
+    const need = E.suitNeed(n);
+    const shown = picked.slice(-need); // 人數改變時自動截到所需種數
+    const suitCls2 = x => (x === 'heart' || x === 'diamond') ? UI.CH.red : UI.CH.blue;
+    const toggle = x => setPicked(shown.includes(x) ? shown.filter(y => y !== x) : [...shown, x].slice(-need));
     return (
         <div className="h-full flex flex-col items-center justify-center px-3 relative overflow-hidden"
             style={{
@@ -1444,13 +1470,27 @@ function StartScreen({ onStart }) {
             }}>
             <div className={UI.CH.startTitle + ' relative z-10'}>群魔</div>
             <div className={UI.CH.startSub + ' relative z-10'}>單機版：你 vs AI　先取得 2 小局勝利者贏得比賽</div>
-            <div className="flex gap-2 mt-5 relative z-10">
+            <div className="flex gap-2 mt-4 relative z-10">
                 <button className={dark ? UI.CH.btn : UI.CH.btnGhost} onClick={() => setDark(true)}>暗牌模式</button>
                 <button className={!dark ? UI.CH.btn : UI.CH.btnGhost} onClick={() => setDark(false)}>全明牌模式</button>
             </div>
-            <div className={UI.CH.startSub + ' relative z-10'}>{dark ? '看不到對手手牌' : '對手手牌全部公開（測試用）'}；選擇人數開始</div>
+            <div className={UI.CH.startSub + ' relative z-10'}>{dark ? '看不到對手手牌' : '對手手牌全部公開（測試用）'}</div>
+            <div className={UI.CH.startSub + ' relative z-10 mt-3'}>人數</div>
+            <div className="flex gap-2 mt-1 relative z-10">
+                {[3, 4, 5, 6].map(k => <button key={k} className={k === n ? UI.CH.btn : UI.CH.btnGhost} onClick={() => setN(k)}>{k} 人</button>)}
+            </div>
+            <div className={UI.CH.startSub + ' relative z-10 mt-3'}>{n <= 4 ? '3-4 人場' : '5-6 人場'}：選 {need} 種花式（整場比賽只有這些花式的牌）</div>
+            <div className="flex gap-2 mt-1 relative z-10">
+                {E.SUITS.map(x => (
+                    <button key={x} className={(shown.includes(x) ? UI.CH.btn : UI.CH.btnGhost) + ' !text-xl !px-4'} onClick={() => toggle(x)}>
+                        <span className={suitCls2(x)}>{E.SUIT_SYMBOLS[x]}</span>
+                    </button>
+                ))}
+            </div>
             <div className="flex gap-2 mt-4 relative z-10">
-                {[3, 4, 5, 6].map(n => <button key={n} className={UI.CH.btn} onClick={() => onStart(n, dark)}>{n} 人</button>)}
+                <button className={UI.CH.btn} style={shown.length === need ? {} : { opacity: 0.4 }} disabled={shown.length !== need}
+                    onClick={() => onStart(n, dark, shown)}>開始（{shown.length}/{need}）</button>
+                <button className={UI.CH.btnGhost} onClick={() => onStart(n, dark, null)}>🎲 隨機花式開始</button>
             </div>
         </div>
     );
@@ -1719,11 +1759,11 @@ function App() {
         f(); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
     }, []);
     const introLockRef = useRef(false);
-    const start = (n, dark) => {
+    const start = (n, dark, suits) => {
         setGid(x => x + 1);
         ackRef.current = -1; undoRef.current = [];
         introLockRef.current = true;
-        gameRef.current = E.newGame(Array.from({ length: n }, (_, i) => ({ name: NAMES[i], isAI: i !== HUMAN })), { darkMode: dark });
+        gameRef.current = E.newGame(Array.from({ length: n }, (_, i) => ({ name: NAMES[i], isAI: i !== HUMAN })), { darkMode: dark, suits: suits || undefined });
         setToast(''); bump();
     };
     const nextRound = () => { // 下一小局：沿用玩家、勝場與模式
