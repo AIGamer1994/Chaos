@@ -567,25 +567,6 @@ function DeathSwapDialog({ g, pr, ans }) {
         </Modal>
     );
 }
-function SlipSettleDialog({ g, pr, ans }) {
-    const me = g.players[HUMAN];
-    const others = g.players.filter(p => p.id !== HUMAN).map(p => p.id);
-    const [idx, setIdx] = useState(0);
-    const [tid, setTid] = useState(others[0]);
-    return (
-        <Modal title="滑飄：移牌後最低分獲勝">
-            <div className={UI.CH.m04}>最終比點改為<strong className="text-amber-300">最低分</strong>獲勝。可先把你面前一張牌移給其他玩家，或放棄移牌。</div>
-            <div className={UI.CH.sectionTitle}>你的面前（點選要移走的牌）</div>
-            <div className={UI.CH.m05 + ' !flex-wrap'}>{me.front.map((c, i) => <SmallCard key={i} c={c} hl={idx === i} onClick={() => setIdx(i)} />)}</div>
-            <div className={UI.CH.sectionTitle}>移到哪位玩家</div>
-            <PlayerBtns g={g} ids={others} onPick={setTid} />
-            <div className={UI.CH.m05}>
-                <button className={UI.CH.btn} disabled={!me.front[idx] || tid == null} onClick={() => ans({ targetId: tid, index: idx })}>移動</button>
-                <button className={UI.CH.btnGhost} onClick={() => ans({ skip: true })}>放棄移動</button>
-            </div>
-        </Modal>
-    );
-}
 function DiscardPairDialog({ g, pr, ans }) {
     const [picked, setPicked] = useState([]);
     const cn = pr.mode === 'blue' ? '藍色' : '紅色';
@@ -723,7 +704,6 @@ function PromptDialog({ g, pr, dispatch }) {
                 </div>
             </Modal>);
         case 'deathSwap': return <DeathSwapDialog g={g} pr={pr} ans={ans} />;
-        case 'slipSettle': return <SlipSettleDialog g={g} pr={pr} ans={ans} />;
         default:
             return <Modal title="等待回應"><div className={UI.CH.m04}>{pr.type}</div></Modal>;
     }

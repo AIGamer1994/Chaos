@@ -62,31 +62,26 @@ const SPECIALS = {
     BLUE_JOKER: { n: '藍小丑', v: 0, id: 'BLUE_JOKER' }
 };
 
-// ===== 四張 13 號牌的機制版本 =====
-// 'new'：面前持有滿 4 輪即勝利（克蘇魯＝額外回合、地獄領主＝棄牌、滑飄＝移牌、閻王＝保護）
-// 'legacy'：舊機制（牌庫抽完勝／猜牌／最終比點最低者勝／最終比點加棄牌堆）——程式仍保留，把對應牌改成 'legacy' 即可還原
-// 魔龍／巨魔／死靈法師：'new'＝花色版（魔龍：♥最少且每人棄紅牌；巨魔：♠最少且奪牌；死靈法師：♥最少）；'legacy'＝原本機制（點數總和≥30重派手牌／≥10兩張比手牌／≤2三張）
-const CARD_MODE = { CTHULHU: 'new', HELL_LORD: 'new', SLIP: 'new', DEATH: 'new', DRAGON: 'new', TROLL: 'new', NECROMANCER: 'new' };
-const isNew = id => CARD_MODE[id] === 'new';
+// ===== 13 號牌（克蘇魯／地獄領主／滑飄／閻王）：面前持有滿 4 輪即勝利 =====
 const HOLD3 = ['CTHULHU', 'HELL_LORD', 'SLIP', 'DEATH'];
-const isHold3 = c => !!c && HOLD3.includes(c.id) && isNew(c.id);
+const isHold3 = c => !!c && HOLD3.includes(c.id);
 const CARD_GUIDE = [
     { id: 'RED_JOKER', n: '紅小丑', victory: '打出前，自己面前區有藍小丑。', effect: '選擇任何玩家面前區任意一張紅色牌，發動其效果。' },
     { id: 'BLUE_JOKER', n: '藍小丑', victory: '打出前，自己面前區有紅小丑。', effect: '選擇任何玩家面前區任意一張藍色牌，發動其效果。' },
-    { id: 'CTHULHU', n: '克蘇魯', victory: '如果牌庫抽完且無人達成勝利條件，則持有克蘇魯的玩家獲勝。', effect: '令目標（可選自己）把手牌放到面前，並從牌庫重抽 1 張。' },
-    { id: 'HELL_LORD', n: '地獄領主', victory: '打出時，猜中兩位玩家手牌。', effect: '猜兩位玩家手牌，猜中後放置於自己面前。' },
-    { id: 'SLIP', n: '滑飄', victory: '手持此牌時，最終比點改為點數最低者獲勝。', effect: '最終結算比點前，可將自己面前區一張牌移到其他玩家面前。' },
+    { id: 'CTHULHU', n: '克蘇魯', victory: '面前持有克蘇魯滿４輪即勝利。', effect: '在面前區時，自己的回合結束後額外獲得一回合。每個玩家回合只觸發一次。' },
+    { id: 'HELL_LORD', n: '地獄領主', victory: '面前持有地獄領主滿４輪即勝利。', effect: '在面前區時，自己的回合後可選擇任意玩家面前一張牌棄掉。每個玩家回合只觸發一次。' },
+    { id: 'SLIP', n: '滑飄', victory: '面前持有滑飄滿４輪即勝利。', effect: '在面前區時，自己的回合結束後可移動任意玩家面前一張牌，但不能移動到自己面前。每個玩家回合只觸發一次。' },
     { id: 'NINE_TAILS', n: '九尾狐', victory: '打出前，自己面前區至少有５款不同妖怪。', effect: '面前牌被棄時，可選擇棄掉九尾狐抵消（該牌留在面前），再抽 1 張補回手牌。' },
     { id: 'MONKEY_KING', n: '美猴王', victory: '打出後獲得猴子標記；面前集齊筋斗雲與定海神針即獲勝。', effect: '把筋斗雲與定海神針各自隨機插入牌堆（不重洗整副牌）。' },
     { id: 'OXHORSE', n: '牛頭馬面', victory: '手持此牌時，閻王獲勝則共同勝利（放在面前不算）。', effect: '從牌堆找出閻王，代替目前手牌，目前手牌進入棄牌堆。' },
     { id: 'TENGU', n: '大天狗', victory: '手持此牌時，滑飄獲勝則共同勝利（放在面前不算）。', effect: '從牌堆找出滑飄，代替目前手牌，目前手牌進入棄牌堆。' },
-    { id: 'DEATH', n: '閻王', victory: '手持此牌時，最終比點總分額外加上棄牌堆張數。', effect: '從棄牌堆選一張牌與自己手牌交換。' },
+    { id: 'DEATH', n: '閻王', victory: '面前持有閻王滿４輪即勝利。', effect: '在面前區時，持有者面前除閻王以外的牌不受任何卡牌效果影響。' },
     { id: 'CLOUD', n: '筋斗雲', victory: '無（美猴王集齊條件之一）。', effect: '抽到時放到自己面前，再抽一張並繼續回合。' },
     { id: 'NEEDLE', n: '定海神針', victory: '無（美猴王集齊條件之一）。', effect: '抽到時放到自己面前，再抽一張並繼續回合。' },
     { id: 'PUMPKIN_KING', n: '南瓜王', victory: '南瓜牌出現過後，同時打出骷髏／無頭騎士+南瓜王。', effect: '抽到必須打出，不能放入暗牌。可與骷髏／無頭騎士一起打出。' },
     { id: 'PHOENIX', n: '不死鳥', victory: '重生三次後，擁有不死鳥的玩家直接勝利。', effect: '在面前被棄牌時，在面前區點數總和最少的玩家面前重生（同分隨機）。' },
     { id: 'ALIEN', n: '外星人', victory: '打出前，除你以外，其他玩家都在叫糊狀態。', effect: '查看牌堆頂的 1 張牌，再決定是否與手牌交換（手牌放到牌堆頂）。' },
-    { id: 'DRAGON', n: '魔龍', victory: '打出前，自己面前區的牌點數總和大於或等於３０。', effect: '查看所有人手牌，並重新派發。' },
+    { id: 'DRAGON', n: '魔龍', victory: '打出前，自己面前區至少有１張♥牌，而且你是場上面前區最少♥牌的玩家（平手也算）。', effect: '每位玩家棄掉一張紅色牌，有多張時玩家自己選棄哪張。' },
     { id: 'SEA_MONSTER', n: '海怪', victory: '手持此牌時，克蘇魯獲勝則共同勝利（放在面前不算）。', effect: '從牌堆找出克蘇魯，代替目前手牌，目前手牌進入棄牌堆。' },
     { id: 'VAMPIRE', n: '吸血鬼', victory: '達成條件成功從暗牌中召喚。', effect: '鮮血牌出現後且面前區點數為 0 時可從暗牌堆拿出。' },
     { id: 'WEREWOLF', n: '狼人', victory: '月亮牌出現時手握此牌。', effect: '棄掉面前區數值最大的牌，包括狼人自己。' },
@@ -94,8 +89,8 @@ const CARD_GUIDE = [
     { id: 'YAKSHA', n: '夜叉', victory: '打出前，自己面前區至少有１張藍色牌，而且你是場上面前區最少藍色牌的玩家（平手不算）。', effect: '查看牌庫頂與玩家數目相同張數的牌，重排次序後放回牌堆。' },
     { id: 'QUEEN', n: '將臣', victory: '打出前，自己面前區至少有１張紅色牌，而且你是場上面前區最少紅色牌的玩家（平手不算）。', effect: '查看牌庫頂（玩家數目－１）張牌，每張可選擇放進棄牌堆或放回牌堆。' },
     { id: 'NIGHTMARE', n: '夢魘', victory: '打出前，自己面前區至少有２張紅色牌，而且你是場上面前區最多紅色牌的玩家（平手不算）。', effect: '查看暗牌及備用牌的卡。' },
-    { id: 'NECROMANCER', n: '死靈法師', victory: '打出前，自己面前區至少有３張數值２以下的牌。', effect: '從棄牌區選一張放到自己面前。' },
-    { id: 'TROLL', n: '巨魔', victory: '打出前，自己面前區至少有２張１０或以上的牌。', effect: '比手牌大，手牌較小的放在面前較大者面前。' },
+    { id: 'NECROMANCER', n: '死靈法師', victory: '打出前，自己面前區至少有２張♥牌，而且你是場上面前區最多♥牌的玩家（平手也算）。', effect: '從棄牌區選一張放到自己面前。' },
+    { id: 'TROLL', n: '巨魔', victory: '打出前，自己面前區至少有２張♠牌，而且你是場上面前區最多♠牌的玩家（平手也算）。', effect: '從別人面前區選一張放到自己面前。' },
     { id: 'RED_OGRE', n: '赤鬼', victory: '打出前，自己面前區至少有２張♣牌，而且你是場上面前區最多♣牌的玩家（平手也算）。', effect: '翻牌，如果大於等於７，加到面前區，否則進入棄牌區（不死鳥和鬼娃娃不會）。' },
     { id: 'NIAN', n: '年獸', victory: '打出前，自己面前區至少有２張♦牌，而且你是場上面前區最多♦牌的玩家（平手也算）。', effect: '翻牌，如果小於等於７，加到面前區，否則進入棄牌區（不死鳥和鬼娃娃不會）。' },
     { id: 'HEADLESS', n: '無頭騎士', victory: '南瓜牌打出後，手上同時有骷髏和南瓜王。', effect: '將棄牌區或他人面前的【南瓜王】放到自己面前。' },
@@ -125,29 +120,6 @@ const CARD_GUIDE = [
     { id: 'PUMPKIN', n: '南瓜', victory: '無。', effect: '出現在牌庫中間 1/3。抽到時直接棄掉並補抽。南瓜王勝利條件之一。' },
     { id: 'BLOOD', n: '鮮血', victory: '無。', effect: '出現在牌庫最後 1/3。抽到時直接棄掉並補抽。召喚吸血鬼條件之一。' }
 ];
-const HOLD3_NOTE = '（每個玩家回合只計一輪，額外回合不重複計算，於輪到下個玩家前結算；打出那回合算第１輪；被移動後在新玩家面前重新計算；被棄掉則消失）';
-const NEW_GUIDE = {
-    CTHULHU: { victory: '面前持有克蘇魯滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合結束後額外獲得一回合；若有其他額外回合的牌，先觸發它們，最後才觸發克蘇魯。每個玩家回合只觸發一次。' },
-    HELL_LORD: { victory: '面前持有地獄領主滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合（含額外回合）全部結束、輪到下個玩家前，可選擇任意玩家面前一張牌棄掉（每個玩家回合只觸發一次）。' },
-    SLIP: { victory: '面前持有滑飄滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，自己的回合（含額外回合）全部結束、輪到下個玩家前，可移動任意玩家面前一張牌，但不能移動到自己面前（每個玩家回合只觸發一次）。' },
-    DEATH: { victory: '面前持有閻王滿４輪即勝利' + HOLD3_NOTE + '。', effect: '在面前區時，持有者面前除閻王以外的牌不受任何卡牌效果影響（不能被棄掉、移動、偷取或指定）。' },
-    DRAGON: { victory: '打出前，自己面前區至少有１張♥牌，而且你是場上面前區最少♥牌的玩家（平手也算）。', effect: '每位玩家棄掉一張紅色牌，有多張時玩家自己選棄哪張。' },
-    TROLL: { victory: '打出前，自己面前區至少有２張♠牌，而且你是場上面前區最多♠牌的玩家（平手也算）。', effect: '從別人面前區選一張放到自己面前。' },
-    NECROMANCER: { victory: '打出前，自己面前區至少有２張♥牌，而且你是場上面前區最多♥牌的玩家（平手也算）。', effect: '從棄牌區選一張放到自己面前。' }
-};
-const LEGACY_GUIDE = {
-    CTHULHU: { victory: '如果牌庫抽完且無人達成勝利條件，則持有克蘇魯的玩家獲勝。', effect: '令目標（可選自己）把手牌放到面前，並從牌庫重抽 1 張。' },
-    HELL_LORD: { victory: '打出時，猜中兩位玩家手牌。', effect: '猜兩位玩家手牌，猜中後放置於自己面前。' },
-    SLIP: { victory: '手持此牌時，最終比點改為點數最低者獲勝。', effect: '最終比點結算前，可將自己面前區一張牌移到其他玩家面前。' },
-    DEATH: { victory: '手持此牌時，最終比點總分額外加上棄牌堆張數。', effect: '從棄牌堆選一張牌與自己手牌交換。' },
-    DRAGON: { victory: '打出前，自己面前區的牌點數總和大於或等於３０。', effect: '查看所有人手牌，並重新派發。' },
-    TROLL: { victory: '打出前，自己面前區至少有２張１０或以上的牌。', effect: '比手牌大，手牌較小的放在面前較大者面前。' },
-    NECROMANCER: { victory: '打出前，自己面前區至少有３張數值２以下的牌。', effect: '從棄牌區選一張放到自己面前。' }
-};
-CARD_GUIDE.forEach(g => { if (g.id in CARD_MODE) Object.assign(g, isNew(g.id) ? NEW_GUIDE[g.id] : LEGACY_GUIDE[g.id]); });
-
-
-
 // ===== 取自 index1.html：判斷輔助 =====
 function isJokerCard(card) { return card.id === 'RED_JOKER' || card.id === 'BLUE_JOKER'; }
 function isRedCard(card) { return card.suit === 'heart' || card.suit === 'diamond' || card.id === 'RED_JOKER'; }
@@ -188,8 +160,8 @@ function unplayedCards(s, player) {
     });
     return [...remaining.values()].filter(o => o.count > 0);
 }
-// 牌庫抽完且無人勝利時，手持即獲勝的牌：花子；克蘇魯（舊機制）
-const deckEndWinCard = c => !!c && (c.id === 'HANAKO' || (c.id === 'CTHULHU' && !isNew('CTHULHU')));
+// 牌庫抽完且無人勝利時，手持即獲勝的牌：花子
+const deckEndWinCard = c => !!c && c.id === 'HANAKO';
 function hasDescendingTriple(cards) {
     for (let first = 0; first < cards.length - 2; first++) {
         if (cards[first].v > cards[first + 1].v &&
@@ -268,7 +240,7 @@ function hasPairExcludingLowValues(cards) {
 // 13 號牌被移到別人面前：輪數歸零，在新玩家面前重新計算
 function resetHold(card, ownerId) { if (card && isHold3(card)) { card.turns = 0; card.holderId = ownerId; } }
 function yamaProtects(pl, card) {
-    return isNew('DEATH') && !!card && card.id !== 'DEATH' && pl.front.includes(card) && pl.front.some(c => c.id === 'DEATH');
+    return !!card && card.id !== 'DEATH' && pl.front.includes(card) && pl.front.some(c => c.id === 'DEATH');
 }
 // 稻草人：面前區時不可被移動（可被棄）
 function isImmovable(card) { return !!card && card.id === 'SCARECROW'; }
@@ -379,12 +351,12 @@ function getTenpaiInfo(p, includeAlien = true) {
     const checkWin = (cardTitle, cardValue) => {
         switch(cardTitle) {
             case '克蘇魯': return false; 
-            case '魔龍': return isNew('DRAGON') ? canWinWithFewestSuitCards(p, front, 'heart') : front.reduce((sum, c) => sum + (c.v || 0), 0) >= 30;
+            case '魔龍': return canWinWithFewestSuitCards(p, front, 'heart');
             case '骷髏':
                 return state.discard.some(c => c.id === 'PUMPKIN') &&
                     p.hand.some(c => c.id === 'PUMPKIN_KING');
-            case '巨魔': return isNew('TROLL') ? canWinWithMostSuitTie(p, front, 'spade', 2) : front.filter(c => c.v >= 10).length >= 2;
-            case '死靈法師': return isNew('NECROMANCER') ? canWinWithMostSuitTie(p, front, 'heart', 2) : front.filter(c => c.v <= 2).length >= 3;
+            case '巨魔': return canWinWithMostSuitTie(p, front, 'spade', 2);
+            case '死靈法師': return canWinWithMostSuitTie(p, front, 'heart', 2);
             case '赤鬼': return canWinWithMostSuitTie(p, front, 'club', 2);
             case '年獸': return canWinWithMostSuitTie(p, front, 'diamond', 2);
             case '無頭騎士':
@@ -517,9 +489,9 @@ function getContributingFrontUids(front, tenpaiNames) {
     if (has('沙蟲') || has('夜叉')) {
         front.forEach(c => { if (isBlueCard(c)) uids.add(c.uid); });
     }
-    // 巨魔：新＝♠；舊＝≥10
+    // 巨魔：♠
     if (has('巨魔')) {
-        front.forEach(c => { if (isNew('TROLL') ? c.suit === 'spade' : (c.v || 0) >= 10) uids.add(c.uid); });
+        front.forEach(c => { if (c.suit === 'spade') uids.add(c.uid); });
     }
     // 科學怪人：7–10
     if (has('科學怪人')) {
@@ -535,24 +507,20 @@ function getContributingFrontUids(front, tenpaiNames) {
     if (has('半獸人')) {
         front.forEach(c => { if ((c.v || 0) >= 1 && (c.v || 0) <= 3) uids.add(c.uid); });
     }
-    // 死靈法師：新＝♥；舊＝≤2
+    // 死靈法師：♥
     if (has('死靈法師')) {
-        front.forEach(c => { if (isNew('NECROMANCER') ? c.suit === 'heart' : (c.v || 0) <= 2) uids.add(c.uid); });
+        front.forEach(c => { if (c.suit === 'heart') uids.add(c.uid); });
     }
     // 喪屍：1 或 2
     if (has('喪屍')) {
         front.forEach(c => { if (c.v === 1 || c.v === 2) uids.add(c.uid); });
     }
     // 奇美拉／地獄犬／雪女／蜘蛛精：對應花色的牌算貢獻
-    [['奇美拉', 'spade'], ['雪女', 'club'], ['蜘蛛精', 'diamond'], ['赤鬼', 'club'], ['年獸', 'diamond'], ...(isNew('DRAGON') ? [['魔龍', 'heart']] : [])].forEach(([nm, su]) => {
+    [['奇美拉', 'spade'], ['雪女', 'club'], ['蜘蛛精', 'diamond'], ['赤鬼', 'club'], ['年獸', 'diamond'], ['魔龍', 'heart']].forEach(([nm, su]) => {
         if (has(nm)) front.forEach(c => { if (c.suit === su) uids.add(c.uid); });
     });
     // 石像鬼 / 女巫 / 美杜莎：主要看「數量」，全部亮
     if (has('石像鬼') || has('女巫') || has('美杜莎')) {
-        front.forEach(c => uids.add(c.uid));
-    }
-    // 魔龍（舊機制）：總點數，全部亮
-    if (has('魔龍') && !isNew('DRAGON')) {
         front.forEach(c => uids.add(c.uid));
     }
     // 紅/藍小丑
@@ -750,13 +718,13 @@ function checkVictoryCondition(p, card) {
     const prevFront = front.filter(c => c.uid !== card.uid); 
     
     switch(card.id) {
-        case 'DRAGON': return isNew('DRAGON') ? canWinWithFewestSuitCards(p, prevFront, 'heart') : prevFront.reduce((sum, c) => sum + (c.v || 0), 0) >= 30;
+        case 'DRAGON': return canWinWithFewestSuitCards(p, prevFront, 'heart');
         case 'HELL_LORD': return false;
         case 'ALIEN':
             return areOtherPlayersTenpai(p, true);
         case 'WEREWOLF': return false;
-        case 'TROLL': return isNew('TROLL') ? canWinWithMostSuitTie(p, prevFront, 'spade', 2) : prevFront.filter(c => c.v >= 10).length >= 2;
-        case 'NECROMANCER': return isNew('NECROMANCER') ? canWinWithMostSuitTie(p, prevFront, 'heart', 2) : prevFront.filter(c => c.v <= 2).length >= 3;
+        case 'TROLL': return canWinWithMostSuitTie(p, prevFront, 'spade', 2);
+        case 'NECROMANCER': return canWinWithMostSuitTie(p, prevFront, 'heart', 2);
         case 'RED_OGRE': return canWinWithMostSuitTie(p, prevFront, 'club', 2);
         case 'NIAN': return canWinWithMostSuitTie(p, prevFront, 'diamond', 2);
         case 'HEADLESS': return false;
@@ -925,10 +893,10 @@ function endOfTurnEffects(p) {
             if (won) { state.winCards = [won.id]; declareWinner(p, `${p.name} 面前持有【${won.n}】滿 4 輪，獲得勝利！`); return true; }
         } else if (st === 1) {
             state.endStage = 2;
-            if (isNew('HELL_LORD') && p.front.some(c => c.id === 'HELL_LORD') && hellLordEnd(p)) return true;
+            if (p.front.some(c => c.id === 'HELL_LORD') && hellLordEnd(p)) return true;
         } else if (st === 2) {
             state.endStage = 3;
-            if (isNew('SLIP') && p.front.some(c => c.id === 'SLIP') && slipEnd(p)) return true;
+            if (p.front.some(c => c.id === 'SLIP') && slipEnd(p)) return true;
         } else if (st === 3) {
             state.endStage = 4;
             // （克蘇魯的額外回合已改在 finishTurn() 處理：排在其他額外回合之後、13 號牌效果之前）
@@ -999,7 +967,7 @@ function endTurn() {
 function finishTurn() {
     if (state.gameOver) return;
     const p = cur();
-    if (!state.extraTurn && state.endStage == null && !state.cthulhuUsed && isNew('CTHULHU') && p.front.some(c => c.id === 'CTHULHU')) {
+    if (!state.extraTurn && state.endStage == null && !state.cthulhuUsed && p.front.some(c => c.id === 'CTHULHU')) {
         state.cthulhuUsed = true; state.extraTurn = true;
         log(`🐙 ${p.name} 面前的【克蘇魯】令其獲得額外回合！`, 'target');
     }
@@ -1055,37 +1023,10 @@ function declareWinner(winner, reasonText) {
     });
     finishSmallRound();
 }
-function runSlipThenSettle() {
-    const slip = isNew('SLIP') ? null : state.players.find(p => p.hand.some(c => c.id === 'SLIP'));
-    if (!slip) { finishSettlement(); return; }
-    log(`💨 牌庫抽完！${slip.name} 持有【滑飄】：最終比點改為最低分獲勝；可先移動自己面前一張牌到其他玩家面前。`, 'sys');
-    if (slip.front.length === 0) { finishSettlement(); return; }
-    if (!slip.isAI) { openPrompt({ type: 'slipSettle', playerId: slip.id }); return; }
-    // AI：把自己面前最高點移給目前總分最高的對手（拉高對手、利於自己搶最低）
-    const totals = aiSettleTotals(slip);
-    let hi = -1, hiVal = -Infinity;
-    state.players.forEach(pl => {
-        if (pl.id === slip.id) return;
-        if (totals[pl.id] > hiVal) { hiVal = totals[pl.id]; hi = pl.id; }
-    });
-    if (hi >= 0) {
-        let bestI = -1;
-        for (let i = 0; i < slip.front.length; i++) {
-            if (isImmovable(slip.front[i])) continue;
-            if (bestI < 0 || (slip.front[i].v || 0) > (slip.front[bestI].v || 0)) bestI = i;
-        }
-        if (bestI >= 0) {
-            const moved = slip.front.splice(bestI, 1)[0];
-            state.players[hi].front.push(moved);
-            log(`💨 ${slip.name} 的【滑飄】將【${moved.n}】移到【${state.players[hi].name}】面前。`, 'sys');
-        }
-    }
-    finishSettlement();
-}
 function settleDeckEmpty() {
     const dw = state.players.find(p => p.hand.some(deckEndWinCard));
     if (dw) { const wc = dw.hand.find(deckEndWinCard); state.winCards = [wc.id]; declareWinner(dw, `牌庫抽完！${dw.name} 持有【${wc.n}】，獲得勝利！`); return; }
-    runSlipThenSettle();
+    finishSettlement();
 }
 // 他人手牌：全明牌模式看得到；暗牌模式只能用「尚未出現的牌」的平均點數估計
 function aiSettleTotals(viewer) {
@@ -1095,9 +1036,8 @@ function aiSettleTotals(viewer) {
     return state.players.map(pl => {
         const front = pl.front.reduce((a, c) => a + (c.v || 0), 0);
         const known = pl.id === viewer.id || !isDark();
-        const death = !isNew('DEATH') && known && pl.hand.some(c => c.id === 'DEATH') ? state.discard.length : 0;
         const hand = known ? pl.hand.reduce((a, c) => a + (c.v || 0), 0) : pl.hand.length * mean;
-        return front + death + hand;
+        return front + hand;
     });
 }
 // AI：在某玩家面前挑一張未受閻王保護、最值得動的牌
@@ -1135,40 +1075,28 @@ function finishSettlement() {
         const rows = state.players.map(p => {
             const baseFront = p.front.reduce((s, c) => s + (c.v || 0), 0);
             const hand = p.hand.reduce((s, c) => s + (c.v || 0), 0);
-            const death = !isNew('DEATH') && p.hand.some(c => c.id === 'DEATH') ? state.discard.length : 0;
-            return { id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, death, hand: p.hand.map(slim), total: baseFront + hand + death };
+            return { id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, hand: p.hand.map(slim), total: baseFront + hand };
         });
         state.settlement = { rows, winnerIds: (state.winners || []).slice(), lowWins: false, scarecrow: true };
         return;
     }
 
-    const lowWins = (!isNew('SLIP') && state.players.some(p => p.hand.some(c => c.id === 'SLIP')))
-        || state.players.some(p => p.hand.some(c => c.id === 'GHOST_DOLL'));
+    const lowWins = state.players.some(p => p.hand.some(c => c.id === 'GHOST_DOLL'));
     let best = lowWins ? Infinity : -1, winner = null; const texts = [];
     const rows = []; // 給介面「最終比點動畫」用的結構化資料
     const slim = c => ({ id: c.id, n: c.n, v: c.v || 0, suit: c.suit, uid: c.uid });
-    const discN = state.discard.length;
     state.players.forEach(p => {
         const baseFront = p.front.reduce((s, c) => s + (c.v || 0), 0);
         const hand = p.hand.reduce((s, c) => s + (c.v || 0), 0);
-        const death = !isNew('DEATH') && p.hand.some(c => c.id === 'DEATH') ? discN : 0;
-        const total = baseFront + hand + death;
-        rows.push({ id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, death, hand: p.hand.map(slim), total });
-        texts.push(`${p.name}：面前 ${baseFront}${death ? ` + 閻王棄牌堆 ${death}` : ''} + 手牌 ${hand} = ${total} 點`);
+        const total = baseFront + hand;
+        rows.push({ id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, hand: p.hand.map(slim), total });
+        texts.push(`${p.name}：面前 ${baseFront} + 手牌 ${hand} = ${total} 點`);
         if (lowWins ? total < best : total > best) { best = total; winner = p; }
     });
-    if (lowWins) {
-        const byDoll = state.players.some(p => p.hand.some(c => c.id === 'GHOST_DOLL'));
-        const bySlip = !isNew('SLIP') && state.players.some(p => p.hand.some(c => c.id === 'SLIP'));
-        if (byDoll && bySlip) log('🧸💨 【鬼娃娃】與【滑飄】生效：最終比點改為點數最低者獲勝！', 'win');
-        else if (byDoll) log('🧸 【鬼娃娃】生效：最終比點改為點數最低者獲勝！', 'win');
-        else log('💨 【滑飄】生效：最終比點改為點數最低者獲勝！', 'win');
-    }
+    if (lowWins) log('🧸 【鬼娃娃】生效：最終比點改為點數最低者獲勝！', 'win');
     log('🏆 結算全場總點數 (面前+手牌)：', 'win'); log(`📊 ${texts.join(' | ')}`, 'sys');
     if (winner) {
         state.winCards = [];
-        if (!isNew('DEATH') && winner.hand.some(c => c.id === 'DEATH')) state.winCards.push('DEATH');
-        if (lowWins && winner.hand.some(c => c.id === 'SLIP')) state.winCards.push('SLIP');
         if (lowWins && winner.hand.some(c => c.id === 'GHOST_DOLL')) state.winCards.push('GHOST_DOLL');
     }
     if (winner) declareWinner(winner, lowWins
@@ -1307,7 +1235,7 @@ function doPlay(index, companionIndex) {
 // 效果函式回傳 true = 已開啟 prompt（等待某位玩家回應），呼叫端不可自行 endTurn；
 // 玩家回應後由 PROMPTS 內對應的處理函式接手，完成才結束回合。
 // 非 AI 座位（真人）有選擇時開 prompt；AI 座位直接沿用原版的自動決策。
-const NO_EFFECT = ['PUMPKIN_KING', 'FRANKENSTEIN', 'SLIP', 'NINE_TAILS', 'PHOENIX', 'SCARECROW', 'GHOST_DOLL'];
+const NO_EFFECT = ['CTHULHU', 'HELL_LORD', 'DEATH', 'PUMPKIN_KING', 'FRANKENSTEIN', 'SLIP', 'NINE_TAILS', 'PHOENIX', 'SCARECROW', 'GHOST_DOLL'];
 function openPrompt(pr) { state.prompt = pr; state.phase = 'PROMPT'; return true; }
 // 不死鳥重生用：只算面前區點數（與畫面顯示一致，不含手牌）
 function playerTotalPoints(pl) {
@@ -1642,24 +1570,6 @@ function aiYakshaOrder(p, cards) {
     return best.map(k => cards[k]);
 }
 const EFFECTS = {
-    DEATH(p) {
-        if (state.discard.length === 0 || p.hand.length === 0) {
-            log(`☠️ ${p.name} 的【閻王】想交換，但棄牌堆或手牌為空。`, 'sys');
-            return false;
-        }
-        if (!p.isAI) return openPrompt({ type: 'deathSwap', playerId: p.id });
-        // AI：用棄牌堆最高點換手中最低點（非閻王本身若可能）
-        let di = 0;
-        for (let i = 1; i < state.discard.length; i++) if ((state.discard[i].v || 0) > (state.discard[di].v || 0)) di = i;
-        let hi = 0;
-        for (let i = 1; i < p.hand.length; i++) if ((p.hand[i].v || 0) < (p.hand[hi].v || 0)) hi = i;
-        const fromD = state.discard.splice(di, 1)[0];
-        const fromH = p.hand.splice(hi, 1)[0];
-        p.hand.push(fromD);
-        state.discard.push(fromH);
-        log(`☠️ ${p.name} 的【閻王】用棄牌【${fromD.n}】換走手牌【${fromH.n}】。`, 'effect');
-        return false;
-    },
     MONKEY_KING(p) {
         p.monkeyMark = true;
         const cloud = { ...SPECIALS.CLOUD, uid: 'cloud-' + (uidSeq++) };
@@ -1680,14 +1590,6 @@ const EFFECTS = {
         p.knownReservesSnap = state.reserves.map(c => c ? { id: c.id, n: c.n, v: c.v, suit: c.suit, uid: c.uid } : null);
         log(`🌑 ${p.name} 打出了【夢魘】，查看了當下的暗牌區與備用牌；之後若被換走，舊資訊會變暗。`, 'nightmare');
         return false;
-    },
-    CTHULHU(p) {
-        const targets = state.players.filter(x => !x.immune);
-        if (targets.length === 0) { log(`🐙 ${p.name} 的【克蘇魯】找不到目標（全員免疫）。`, 'sys'); return false; }
-        if (!p.isAI) return openPrompt({ type: 'chimeraTarget', playerId: p.id, targets: targets.map(t => t.id) });
-        const opps = targets.filter(t => t.id !== p.id);
-        const t = getAIStrategicTarget(p, opps.length > 0 ? opps : targets);
-        log(`🐙 ${p.name} 的【克蘇魯】選擇了【${t.name}】。`, 'chimera'); executeChimeraEffect(t); return false;
     },
     CHIMERA(p, card) { log('➔ 每位玩家必須棄掉面前一張藍色牌（有多張可自選）：', 'target'); return extremeDiscard(card, 'blue', 0); },
     OXHORSE(p) { return fetchFromDeckToHand(p, 'DEATH', '牛頭馬面'); },
@@ -1725,16 +1627,7 @@ const EFFECTS = {
         p.front.push(taken);
         return false;
     },
-    DRAGON(p, card) {
-        if (isNew('DRAGON')) { log('➔ 每位玩家必須棄掉面前一張紅色牌（有多張可自選）：', 'target'); return extremeDiscard(card, 'red', 0); }
-        const by = state.players.map(pl => targetableHandCards(pl));
-        const shuffled = shuffle(by.flat()); let k = 0;
-        state.players.forEach((pl, i) => {
-            const n = by[i].length; const nc = shuffled.slice(k, k + n); k += n;
-            pl.hand = pl.hand.filter(isJokerCard).concat(nc);
-        });
-        log('➔ 所有非小丑手牌已重新洗牌派發，小丑不受影響。', 'target'); return false;
-    },
+    DRAGON(p, card) { log('➔ 每位玩家必須棄掉面前一張紅色牌（有多張可自選）：', 'target'); return extremeDiscard(card, 'red', 0); },
     WEREWOLF(p) {
         let di = 0;
         p.front.forEach((fc, i) => { if ((fc.v || 0) >= (p.front[di].v || 0)) di = i; });
@@ -1750,7 +1643,7 @@ const EFFECTS = {
     },
     WITCH(p, card) { return handToFront(card); },
     GARGOYLE(p) { p.immune = true; log(`➔ ${p.name} 獲得免疫效果，持續到下個自己的回合開始前。`, 'immune'); return false; },
-    TROLL(p, card) { return isNew('TROLL') ? trollSteal(p, card) : compareEffect(p, card); },
+    TROLL(p, card) { return trollSteal(p, card); },
     RED_OGRE(p, card) { return flipEffect(p, card, 'ge7'); },
     NIAN(p, card) { return flipEffect(p, card, 'le7'); },
     MUMMY: compareEffect,
@@ -1829,15 +1722,6 @@ const EFFECTS = {
         if (!p.isAI) return openPrompt({ type: 'skeletonGuess', playerId: p.id, targets: targets.map(t => t.id) });
         const g1 = aiPickGuess(p), g2 = aiPickGuess(p, [g1]);
         skeletonGuess(p, getAIStrategicTarget(p, targets), [g1, g2]); return false;
-    },
-    HELL_LORD(p, card, ctx) {
-        const canWin = !(ctx && ctx.copy);
-        const targets = getHellLordTargets(p);
-        if (targets.length < 2) { log(`😈 ${p.name} 的【地獄領主】沒有兩位可猜測的玩家，效果無法完成。`, 'sys'); return false; }
-        if (!p.isAI) return openPrompt({ type: 'hellLord', playerId: p.id, canWin, targets: targets.map(t => t.id) });
-        const vals = targets.slice(0, 2).map(t => aiPickGuess(p));
-        if (p.bindTo != null && canWin) vals[1] = 0; // 已綁定魅魔：兩次都猜中會變成無人勝利 → 故意讓第二次落空（0 不可能猜中）
-        finishHellLordGuesses(p, targets.slice(0, 2).map((t, i) => ({ targetId: t.id, value: vals[i] })), canWin); return false;
     },
     ALIEN(p) {
         if (state.deck.length === 0) { log(`👽 ${p.name} 的【外星人】想查看牌堆頂，但牌堆已空。`, 'sys'); return false; }
@@ -1920,8 +1804,6 @@ const EFFECTS = {
     RED_JOKER: jokerEffect,
     BLUE_JOKER: jokerEffect
 };
-// 新機制下，克蘇魯／地獄領主／閻王打出時沒有立即效果（效果改為「在面前區時」生效）；舊機制照舊
-['CTHULHU', 'HELL_LORD', 'DEATH'].forEach(id => { const f = EFFECTS[id]; if (f) EFFECTS[id] = function (...args) { return isNew(id) ? false : f.apply(this, args); }; });
 // 骷髏：猜兩個數值，任一猜中其非小丑手牌即成功；對方只有小丑則不觸發
 // AI 猜牌：只猜「尚未出現」的牌點數（不猜 0：手牌不可能是小丑以外的 0）
 function aiPickGuess(p, exclude) {
@@ -2255,16 +2137,6 @@ const PROMPTS = {
         state.discard.push(fromH);
         log(`${pr.srcName === '花子' ? '🚽' : '☠️'} ${p.name} 的【${pr.srcName || '閻王'}】用棄牌【${fromD.n}】換走手牌【${fromH.n}】。`, 'effect');
         return {};
-    },
-    slipSettle(a, pr, p) {
-        if (a.skip === true) { log(`💨 ${p.name} 的【滑飄】放棄了移牌。`, 'sys'); runSlipThenSettle(); return {}; }
-        const t = state.players[a.targetId];
-        if (!t || t.id === p.id || !Number.isInteger(a.index) || !p.front[a.index]) return { error: '選擇無效' };
-        if (isImmovable(p.front[a.index])) return { error: '稻草人不能被移動' };
-        const moved = p.front.splice(a.index, 1)[0];
-        t.front.push(moved);
-        log(`💨 ${p.name} 的【滑飄】將【${moved.n}】移到【${t.name}】面前。`, 'sys');
-        runSlipThenSettle(); return {};
     }
 };
 function answerPrompt(a) {
@@ -2399,7 +2271,7 @@ function aiPlayScore(p, c) {
     if (p.bindTo != null && ((c.id === 'WEREWOLF' && aiMoonPending()) || deckEndWinCard(c))) s += 40;
     if (p.bindTo == null && c.id === 'HANAKO') s -= 12; // 手持花子有機會牌庫抽完獲勝，盡量不要為了換牌而打出
     if (isHold3(c)) s += p.bindTo != null ? -60 : 35; // 新機制：13 號牌放到面前才會累積輪數／生效；已綁定魅魔則自己勝利無效，避免 // 已綁定：盡快脫手會讓自己「手握即勝」的牌
-    if (c.id === 'MUMMY' || c.id === 'GHOST' || (c.id === 'TROLL' && !isNew('TROLL'))) { const cs = aiCompareScore(p, c); s += cs === null ? -4 : cs * 15; }
+    if (c.id === 'MUMMY' || c.id === 'GHOST') { const cs = aiCompareScore(p, c); s += cs === null ? -4 : cs * 15; }
     return s - aiOppBenefit(p, c);
 }
 // ---- AI：防範小丑組合 ----
