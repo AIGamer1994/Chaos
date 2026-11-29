@@ -516,6 +516,22 @@ function QueenDialog({ g, pr, ans }) {
         </Modal>
     );
 }
+function AlienSwapDialog({ g, pr, ans }) {
+    const hand = g.players[pr.playerId].hand;
+    return (
+        <Modal title="外星人：查看牌堆頂">
+            <div className={UI.CH.m04}>{pr.canSwap ? '牌堆頂是這張牌。可選一張手牌與它交換（你的手牌會放到牌堆頂），或不交換。' : '牌堆頂是這張牌（事件／道具牌或你沒有手牌，無法交換）。'}</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                <div className="flex flex-col items-center gap-1"><span className="text-[10px] text-slate-400">牌堆頂</span><SmallCard c={pr.topCard} /></div>
+            </div>
+            {pr.canSwap && <>
+                <div className={UI.CH.m04}>點選要換出的手牌：</div>
+                <div className={UI.CH.m05 + ' !flex-wrap'}>{hand.map((c, i) => <SmallCard key={c.uid || i} c={c} onClick={() => ans({ handIndex: i })} />)}</div>
+            </>}
+            <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => ans({ skip: true })}>{pr.canSwap ? '不交換' : '確定'}</button>
+        </Modal>
+    );
+}
 function SlipEndDialog({ g, pr, ans }) {
     const [sel, setSel] = useState(null); // { pid, index }
     const dests = sel ? g.players.filter(x => x.id !== HUMAN && x.id !== sel.pid) : [];
@@ -681,6 +697,7 @@ function PromptDialog({ g, pr, dispatch }) {
             return (<Modal title="小丑的效果"><div className={UI.CH.m04}>選一張同色牌，發動它的效果（先列其他玩家）。</div>
                 <FrontPicker g={g} entries={[...pr.options].sort((a, b) => (a.playerId === HUMAN) - (b.playerId === HUMAN))} onPick={(pid, index) => ans({ targetId: pid, index })} /></Modal>);
         case 'discardPair': return <DiscardPairDialog g={g} pr={pr} ans={ans} />;
+        case 'alienSwap': return <AlienSwapDialog g={g} pr={pr} ans={ans} />;
         case 'headlessSteal': {
             const opts = pr.options || [];
             return (<Modal title="無頭騎士：取回南瓜王">
@@ -862,7 +879,7 @@ function SettlementAnim({ g, speed, onDone }) {
     return (
         <Modal title="🏁 最終比點">
           <div onClick={() => { if (canClose) onDone(); }} className={canClose ? 'cursor-pointer' : ''}>
-            <div className={UI.CH.m04}>牌庫抽完！面前區＋手牌（外星人手持者面前每張 +2）總點數最高者獲勝。</div>
+            <div className={UI.CH.m04}>牌庫抽完！面前區＋手牌總點數最高者獲勝。</div>
             {S.rows.map((r, pi) => {
                 const nf = applied.filter(e => e.t === 'front' && e.pi === pi).length;
                 const alienOn = applied.some(e => e.t === 'alien' && e.pi === pi);

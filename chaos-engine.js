@@ -85,7 +85,7 @@ const CARD_GUIDE = [
     { id: 'NEEDLE', n: '定海神針', victory: '無（美猴王集齊條件之一）。', effect: '抽到時放到自己面前，再抽一張並繼續回合。' },
     { id: 'PUMPKIN_KING', n: '南瓜王', victory: '南瓜牌出現過後，同時打出骷髏／無頭騎士+南瓜王。', effect: '抽到必須打出，不能放入暗牌。可與骷髏／無頭騎士一起打出。' },
     { id: 'PHOENIX', n: '不死鳥', victory: '重生三次後，擁有不死鳥的玩家直接勝利。', effect: '在面前被棄牌時，在面前區點數總和最少的玩家面前重生（同分隨機）。' },
-    { id: 'ALIEN', n: '外星人', victory: '打出前，除你以外，其他玩家都在叫糊狀態。', effect: '最終結算時，手持此牌，面前區每張牌點數加２。' },
+    { id: 'ALIEN', n: '外星人', victory: '打出前，除你以外，其他玩家都在叫糊狀態。', effect: '查看牌堆頂的 1 張牌，再決定是否與手牌交換（手牌放到牌堆頂）。' },
     { id: 'DRAGON', n: '魔龍', victory: '打出前，自己面前區的牌點數總和大於或等於３０。', effect: '查看所有人手牌，並重新派發。' },
     { id: 'SEA_MONSTER', n: '海怪', victory: '手持此牌時，克蘇魯獲勝則共同勝利（放在面前不算）。', effect: '從牌堆找出克蘇魯，代替目前手牌，目前手牌進入棄牌堆。' },
     { id: 'VAMPIRE', n: '吸血鬼', victory: '達成條件成功從暗牌中召喚。', effect: '鮮血牌出現後且面前區點數為 0 時可從暗牌堆拿出。' },
@@ -596,7 +596,51 @@ function getAIThreatReduction(player, cardIndex) {
 // AI 自己面前的牌被迫要棄／讓出時的「損失」：越小越該先棄。保護自己累積中的 13 號牌，並盡量保住叫糊
 function aiOwnLossCost(pl, index) {
     const c = pl.front[index];
-    return (isHold3(c) ? 100 + (c.turns || 0) * 20 : 0) + getAIThreatReduction(pl, index) * 10 + (c.v || 0) * 0.1 + rand() * 0.01;
+    const ph = c.id === 'PHOENIX' ? -aiPhoenixDiscardScore(pl, pl, c) : 0; // 自己的不死鳥：被棄後是否讓自己人獲勝／重生到誰那裡
+    return (isHold3(c) ? 100 + (c.turns || 0) * 20 : 0) + ph + getAIThreatReduction(pl, index) * 10 + (c.v || 0) * 0.1 + rand() * 0.01;
+}
+// ---- AI：不死鳥認知 ----
+// 不死鳥被棄後會在「面前點數最低」的玩家面前重生；第 3 次重生，該玩家直接獲勝。
+// 回傳「由 p 親手（或被迫）棄掉這張不死鳥」的價值：正＝對 p 有利，負＝不該棄（魅魔綁定對象視為自己人）
+function aiPhoenixDiscardScore(p, holder, ph) {
+    const next = (ph.rebirths || 0) + 1;
+    const pts = state.players.map(pl => ({ pl, v: playerTotalPoints(pl) - (pl.id === holder.id ? (ph.v || 0) : 0) }));
+    const min = Math.min(...pts.map(x => x.v));
+    const dest = pts.filter(x => x.v === min).map(x => x.pl);
+    const mine = dest.filter(x => x.id === p.id || x.id === p.bindTo).length / dest.length;
+    const foe = 1 - mine;
+    if (next >= 3) return 1000 * (mine - foe);       // 這次重生就有人獲勝：只棄「自己人會獲勝」的，絕不讓對手獲勝
+    if (next === 2) return 8 * (mine - foe) - 6;     // 製造「再棄一次就有人獲勝」的局面：重生在自己人那邊才有利
+    return -6;                                       // 單純讓不死鳥換位置、累積重生次數：沒有好處，不要盲目棄
+}
+// AI：棄掉 holder 面前這張牌的價值（叫糊減少越多越好；點數高略加分；不死鳥另外評估）
+function aiDiscardScore(p, holder, o) {
+    const c = o.card, tr = getAIThreatReduction(holder, o.index) * 10;
+    if (c.id === 'PHOENIX') return tr + aiPhoenixDiscardScore(p, holder, c);
+    return tr + (c.v || 0) * 0.3;
+}
+// 依 getAIStrategicTarget 的偏好排出目標順序
+function aiTargetOrder(p, targets) {
+    const rest = targets.slice(), out = [];
+    while (rest.length) { const t = getAIStrategicTarget(p, rest); out.push(t); rest.splice(rest.indexOf(t), 1); }
+    return out;
+}
+// 若有「棄掉不死鳥＝自己人獲勝」的選項就直接拿
+function aiPhoenixWinPick(p, holders, optsFn) {
+    for (const t of holders) for (const o of optsFn(t)) if (o.card.id === 'PHOENIX' && aiPhoenixDiscardScore(p, t, o.card) >= 500) return { target: t, o, score: 1000 };
+    return null;
+}
+// 依序看每位目標：第一個「有利（分數>0）」的就用；都不利則回傳其中最好的（由呼叫者決定要不要放棄）
+function aiBestFrontDiscard(p, ordered, optsFn) {
+    let best = null;
+    for (const t of ordered) {
+        const opts = optsFn(t); if (!opts.length) continue;
+        const top = opts.map(o => ({ o, s: aiDiscardScore(p, t, o) })).sort((a, b) => b.s - a.s)[0];
+        const cand = { target: t, o: top.o, score: top.s };
+        if (cand.score > 0) return cand;
+        if (!best || cand.score > best.score) best = cand;
+    }
+    return best;
 }
 function getAIStrategicFrontCard(target) {
     return target.front
@@ -884,12 +928,15 @@ function hellLordEnd(p) {
     if (!p.isAI) return openPrompt({ type: 'hellLordEnd', playerId: p.id, options: opts });
     const oppOpts = opts.filter(o => o.playerId !== p.id);
     let pick = null;
+    const optsOf = t => opts.filter(o => o.playerId === t.id).map(o => ({ index: o.index, card: t.front[o.index] }));
+    const win = aiPhoenixWinPick(p, [...new Set(opts.map(o => state.players[o.playerId]))], optsOf); // 棄不死鳥讓自己人獲勝
     const th = aiHold3Threats(p).filter(t => oppOpts.some(o => o.playerId === t.holder.id && o.index === t.index));
-    if (th.length && rand() < aiHold3P(th[0])) pick = { playerId: th[0].holder.id, index: th[0].index };
+    if (win) pick = { playerId: win.target.id, index: win.o.index };
+    else if (th.length && rand() < aiHold3P(th[0])) pick = { playerId: th[0].holder.id, index: th[0].index };
     else if (oppOpts.length) {
-        const t = getAIStrategicTarget(p, [...new Set(oppOpts.map(o => state.players[o.playerId]))]);
-        const sel = aiUnprotectedFront(t);
-        if (sel && !t.immune) pick = { playerId: t.id, index: sel.index };
+        const ordered = aiTargetOrder(p, [...new Set(oppOpts.map(o => state.players[o.playerId]))]);
+        const best = aiBestFrontDiscard(p, ordered, optsOf);
+        if (best && best.score > 0) pick = { playerId: best.target.id, index: best.o.index }; // 沒有「有利」的牌（例如只剩不死鳥）就不棄
     }
     if (!pick) { log(`😈 ${p.name} 的【地獄領主】決定不棄牌。`, 'sys'); return false; }
     const t = state.players[pick.playerId];
@@ -1009,10 +1056,9 @@ function aiSettleTotals(viewer) {
     return state.players.map(pl => {
         const front = pl.front.reduce((a, c) => a + (c.v || 0), 0);
         const known = pl.id === viewer.id || !isDark();
-        const alien = known && pl.hand.some(c => c.id === 'ALIEN') ? pl.front.length * 2 : 0;
         const death = !isNew('DEATH') && known && pl.hand.some(c => c.id === 'DEATH') ? state.discard.length : 0;
         const hand = known ? pl.hand.reduce((a, c) => a + (c.v || 0), 0) : pl.hand.length * mean;
-        return front + alien + death + hand;
+        return front + death + hand;
     });
 }
 // AI：在某玩家面前挑一張未受閻王保護、最值得動的牌
@@ -1049,10 +1095,9 @@ function finishSettlement() {
         const slim = c => ({ id: c.id, n: c.n, v: c.v || 0, suit: c.suit, uid: c.uid });
         const rows = state.players.map(p => {
             const baseFront = p.front.reduce((s, c) => s + (c.v || 0), 0);
-            const alien = p.hand.some(c => c.id === 'ALIEN') ? p.front.length * 2 : 0;
             const hand = p.hand.reduce((s, c) => s + (c.v || 0), 0);
             const death = !isNew('DEATH') && p.hand.some(c => c.id === 'DEATH') ? state.discard.length : 0;
-            return { id: p.id, name: p.name, fronts: p.front.map(slim), alien, death, hand: p.hand.map(slim), total: baseFront + alien + hand + death };
+            return { id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, death, hand: p.hand.map(slim), total: baseFront + hand + death };
         });
         state.settlement = { rows, winnerIds: (state.winners || []).slice(), lowWins: false, scarecrow: true };
         return;
@@ -1066,12 +1111,11 @@ function finishSettlement() {
     const discN = state.discard.length;
     state.players.forEach(p => {
         const baseFront = p.front.reduce((s, c) => s + (c.v || 0), 0);
-        const alien = p.hand.some(c => c.id === 'ALIEN') ? p.front.length * 2 : 0;
         const hand = p.hand.reduce((s, c) => s + (c.v || 0), 0);
         const death = !isNew('DEATH') && p.hand.some(c => c.id === 'DEATH') ? discN : 0;
-        const total = baseFront + alien + hand + death;
-        rows.push({ id: p.id, name: p.name, fronts: p.front.map(slim), alien, death, hand: p.hand.map(slim), total });
-        texts.push(`${p.name}：面前 ${baseFront}${alien ? ` + 外星人加成 ${alien}` : ''}${death ? ` + 閻王棄牌堆 ${death}` : ''} + 手牌 ${hand} = ${total} 點`);
+        const total = baseFront + hand + death;
+        rows.push({ id: p.id, name: p.name, fronts: p.front.map(slim), alien: 0, death, hand: p.hand.map(slim), total });
+        texts.push(`${p.name}：面前 ${baseFront}${death ? ` + 閻王棄牌堆 ${death}` : ''} + 手牌 ${hand} = ${total} 點`);
         if (lowWins ? total < best : total > best) { best = total; winner = p; }
     });
     if (lowWins) {
@@ -1224,7 +1268,7 @@ function doPlay(index, companionIndex) {
 // 效果函式回傳 true = 已開啟 prompt（等待某位玩家回應），呼叫端不可自行 endTurn；
 // 玩家回應後由 PROMPTS 內對應的處理函式接手，完成才結束回合。
 // 非 AI 座位（真人）有選擇時開 prompt；AI 座位直接沿用原版的自動決策。
-const NO_EFFECT = ['PUMPKIN_KING', 'ALIEN', 'FRANKENSTEIN', 'SLIP', 'NINE_TAILS', 'PHOENIX', 'SCARECROW', 'GHOST_DOLL'];
+const NO_EFFECT = ['PUMPKIN_KING', 'FRANKENSTEIN', 'SLIP', 'NINE_TAILS', 'PHOENIX', 'SCARECROW', 'GHOST_DOLL'];
 function openPrompt(pr) { state.prompt = pr; state.phase = 'PROMPT'; return true; }
 // 不死鳥重生用：只算面前區點數（與畫面顯示一致，不含手牌）
 function playerTotalPoints(pl) {
@@ -1457,6 +1501,41 @@ function aiPickDiscardPair(p, card, mode, pool) {
     };
     return pool.map(t => ({ t, s: score(t) })).sort((a, b) => b.s - a.s).slice(0, 2).map(x => x.t);
 }
+// ---- 外星人：查看牌堆頂 1 張牌，再決定是否與手牌交換（手牌放到牌堆頂）----
+const ALIEN_NOSWAP = ['MOON', 'PUMPKIN', 'BLOOD', 'CLOUD', 'NEEDLE']; // 事件／道具牌不能換進手牌（只能看）
+// AI：這張牌「留在手上」的價值（與拿一還一放回暗牌時的評估一致，不含對手風險）
+function aiHandKeepValue(p, c) {
+    const want = aiWantedJoker(p);
+    let keep = (getTenpaiAfterPlaying(p, c).length - getTenpaiInfo(p).length) * (p.bindTo != null ? -5 : 20) + (c.v || 0) * 0.3;
+    if (p.bindTo != null && ((c.id === 'WEREWOLF' && aiMoonPending()) || deckEndWinCard(c))) keep -= 300;
+    if (p.bindTo == null && c.id === 'HANAKO') keep += 40;
+    if (p.bindTo == null && checkVictoryCondition(p, c)) keep += 1000;
+    if (p.bindTo == null && aiMoonPending() && c.id === 'WEREWOLF') keep += 300;
+    if (p.bindTo == null && aiPumpkinComboPending() && (c.id === 'SKELETON' || c.id === 'HEADLESS')) keep += 150;
+    if (want && c.id === want) keep += 500;
+    return keep;
+}
+// AI：下一位玩家拿到這張牌的風險（讓對手勝出／叫糊）
+function aiCardRiskFor(o, c) {
+    return (checkVictoryCondition(o, c) ? 200 : 0) + Math.max(0, getTenpaiAfterPlaying(o, c).length - getTenpaiInfo(o).length) * 10;
+}
+// 回傳要換出的手牌 index；-1＝不交換
+function aiAlienSwapIndex(p, top) {
+    if (ALIEN_NOSWAP.includes(top.id) || p.hand.length === 0) return -1;
+    const next = state.players[(p.id + 1) % state.players.length];
+    const topVal = aiHandKeepValue(p, top), topRisk = next.id === p.id ? 0 : aiCardRiskFor(next, top) * 0.5;
+    let best = -1, bs = 1.5; // 要明顯更好才換
+    p.hand.forEach((h, i) => {
+        const sc = topVal - aiHandKeepValue(p, h) + topRisk - (next.id === p.id ? 0 : aiCardRiskFor(next, h) * 0.5) + rand() * 0.1;
+        if (sc > bs) { bs = sc; best = i; }
+    });
+    return best;
+}
+function alienSwap(p, handIndex) {
+    const h = p.hand.splice(handIndex, 1)[0], t = state.deck.pop();
+    p.hand.push(t); state.deck.push(h);
+    log(`👽 ${p.name} 用手牌與牌堆頂的牌交換了（手牌放到牌堆頂）。`, 'effect');
+}
 function compareEffect(p, card) { // 巨魔（舊）／木乃伊／幽靈
     const targets = state.players.filter(x => x.id !== p.id && x.hand.length > 0 && !x.immune); // 手牌是小丑也可被選，才不會洩漏
     if (targets.length === 0 || p.hand.length === 0) { log('➔ 沒有可比較的目標（可能免疫）。', 'sys'); return false; }
@@ -1647,17 +1726,19 @@ const EFFECTS = {
         // 有人面前放了小丑、另一種小丑還沒出現：一定機率優先棄掉那張小丑
         const jth = aiJokerThreats(p).filter(t => opps.some(o => o.id === t.holder.id));
         let target, sel;
+        const zOpts = t => getZombieDiscardOptions(t, p.id, card.uid);
+        const win = aiPhoenixWinPick(p, valid, zOpts); // 棄不死鳥讓自己人獲勝
         const h3 = aiHold3Threats(p).filter(t => getZombieDiscardOptions(t.holder, p.id, card.uid).some(o => o.index === t.index) && !t.holder.immune);
-        if (h3.length > 0 && rand() < aiHold3P(h3[0])) {
+        if (win) {
+            target = win.target; sel = { index: win.o.index };
+        } else if (h3.length > 0 && rand() < aiHold3P(h3[0])) {
             target = h3[0].holder; sel = { index: h3[0].index };
         } else if (jth.length > 0 && rand() < AI_BLOCK_P) {
             const t = jth[Math.floor(rand() * jth.length)];
             target = t.holder; sel = { index: t.index };
         } else {
-            target = getAIStrategicTarget(p, opps.length > 0 ? opps : valid);
-            sel = getZombieDiscardOptions(target, p.id, card.uid)
-                .map(o => ({ ...o, threatReduction: getAIThreatReduction(target, o.index) }))
-                .sort((x, y) => y.threatReduction - x.threatReduction || (y.card.v || 0) - (x.card.v || 0))[0];
+            const best = aiBestFrontDiscard(p, aiTargetOrder(p, opps.length > 0 ? opps : valid), zOpts);
+            target = best.target; sel = best.o; // 避開不利的不死鳥；真的只能棄它時才棄
         }
         discardFront(target, sel.index, `${target.name} 因【喪屍】效果被迫棄掉面前的牌`); return false;
     },
@@ -1718,6 +1799,16 @@ const EFFECTS = {
         const vals = targets.slice(0, 2).map(t => aiPickGuess(p));
         if (p.bindTo != null && canWin) vals[1] = 0; // 已綁定魅魔：兩次都猜中會變成無人勝利 → 故意讓第二次落空（0 不可能猜中）
         finishHellLordGuesses(p, targets.slice(0, 2).map((t, i) => ({ targetId: t.id, value: vals[i] })), canWin); return false;
+    },
+    ALIEN(p) {
+        if (state.deck.length === 0) { log(`👽 ${p.name} 的【外星人】想查看牌堆頂，但牌堆已空。`, 'sys'); return false; }
+        const top = state.deck[state.deck.length - 1];
+        log(`👽 ${p.name} 的【外星人】查看了牌堆頂的 1 張牌。`, 'effect');
+        const canSwap = !ALIEN_NOSWAP.includes(top.id) && p.hand.length > 0;
+        if (!p.isAI) return openPrompt({ type: 'alienSwap', playerId: p.id, topUid: top.uid, topCard: { id: top.id, n: top.n, v: top.v, suit: top.suit, uid: top.uid }, canSwap });
+        const idx = aiAlienSwapIndex(p, top);
+        if (idx >= 0) alienSwap(p, idx); else log(`👽 ${p.name} 決定不交換。`, 'sys');
+        return false;
     },
     HANAKO(p) {
         if (state.discard.length === 0 || p.hand.length === 0) {
@@ -1913,6 +2004,15 @@ const PROMPTS = {
         if (pr.resume && pr.resume.kind === 'extreme') {
             return extremeDiscard(pr.resume.src, pr.resume.mode, pr.resume.from, pr.resume.only) ? { next: true } : {};
         }
+        return {};
+    },
+    alienSwap(a, pr, p) {
+        const top = state.deck[state.deck.length - 1];
+        if (!top || top.uid !== pr.topUid) return { error: '牌庫已變動' };
+        if (a.skip || !pr.canSwap) { log(`👽 ${p.name} 決定不交換。`, 'sys'); return {}; }
+        const idx = a.handIndex;
+        if (!Number.isInteger(idx) || idx < 0 || idx >= p.hand.length) return { error: '請選擇要交換的手牌' };
+        alienSwap(p, idx);
         return {};
     },
     discardPair(a, pr, p) {
