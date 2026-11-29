@@ -166,10 +166,17 @@
      cd-icon  圖示 → 中間大黑窗中心
      cd-desc  說明 → 底部咖啡色底板 
      使用前提：外層卡片要 position: relative。 */
-  .cd-num   { position:absolute; left:2.8%;  top:2.4%;  width:21.5%; height:14.7%; display:flex; align-items:center; justify-content:center; gap:0; container-type:size; white-space:nowrap; overflow:hidden; }
+  .cd-num   { position:absolute; left:2%;  top:1.5%;  width:28%; height:18%; display:flex; align-items:center; justify-content:center; gap:0; container-type:size; white-space:nowrap; overflow:hidden; }
   .cd-s     { font-size:min(85cqh, 43cqw); width:1em; height:1em; flex:none; margin-right:.1em; }   /* 花色（SVG）：在數字前面，大小 = 數字 */
   .cd-n     { font-size:min(85cqh, 43cqw); line-height:1; text-shadow:0 0 2px #000,0 1px 3px #000; }  /* 數字：1 位數與 2 位數大小一致（以 2 位數剛好放進紅圈為準） */
-  .cd-title { position:absolute; left:8%; top:5%; width:84%; height:10%; display:flex; align-items:center; justify-content:center; overflow:hidden; white-space:nowrap; text-align:center; }
+  .cd-title { position:absolute; left:8%; top:3.5%; width:84%; height:13%; font-size:14px !important; display:flex; align-items:center; justify-content:center; overflow:hidden; white-space:nowrap; text-align:center; }
+  /* 牌面最上列（群魔 UnifiedCardFace 用）：花式＋數字固定在左上角、牌名固定在整張牌正中；
+     所有牌字級一致（以四個字的牌名為準：花式數字＋牌名約佔牌面 7 成寬） */
+  .cd-head { position:absolute; left:0; top:2.5%; width:100%; height:14%; white-space:nowrap; }
+  .cd-head .cd-num   { position:absolute; left:4.5%; top:0; width:auto; height:100%; container-type:normal; overflow:visible; display:flex; align-items:center; justify-content:flex-start; }
+  .cd-head .cd-s     { font-size:14px; margin-right:1px; }
+  .cd-head .cd-n     { font-size:14px; line-height:1; }
+  .cd-head .cd-title { position:absolute; left:0; top:0; width:100%; height:100%; overflow:visible; display:flex; align-items:center; justify-content:center; font-size:14px !important; line-height:1; }
   .cd-icon  { position:absolute; left:12%;   top:16%; width:74.6%; height:44%; display:flex; align-items:center; justify-content:center; }
   .cd-desc  { position:absolute; left:12.5%; top:73.5%; width:74%;   height:19.5%; display:flex; align-items:center; justify-content:center; text-align:center; overflow:hidden; }
 
