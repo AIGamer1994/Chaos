@@ -420,8 +420,8 @@ function HellLordDialog({ g, pr, ans }) {
     const [n2, setN2] = useState(null);
     const ok = t1 !== t2 && n1 !== null && n2 !== null;
     return (
-        <Modal title="地獄領主的猜測">
-            <div className={UI.CH.m04}>選兩位不同玩家（有手牌且未免疫），各猜一次手牌點數 (1–13，格內是尚未出現的牌){pr.canWin ? '；兩次都猜中即獲勝。' : '。'}對方只有小丑時該次不觸發。</div>
+        <Modal title={pr.cardId === 'KUCHISAKE' ? '裂口女的猜測' : '地獄領主的猜測'}>
+            <div className={UI.CH.m04}>選兩位不同玩家（有手牌且未免疫），各猜一次手牌點數 (1–13，格內是尚未出現的牌){pr.canWin ? '；兩次都猜中即獲勝。' : '。'}{pr.cardId === 'KUCHISAKE' ? '猜中的牌之後可選擇是否放到自己面前。' : ''}對方只有小丑時該次不觸發。</div>
             <div className={UI.CH.sectionTitle}>第一位</div>
             <PlayerBtns g={g} ids={pr.targets} onPick={setT1} />
             <div className={UI.CH.m04}>{g.players[t1].name}：<b className="text-amber-300">{n1 ?? '—'}</b></div>
@@ -432,6 +432,24 @@ function HellLordDialog({ g, pr, ans }) {
             <NumPad g={g} picks={n2 === null ? [] : [n2]} onPick={v => setN2(v)} />
             {t1 === t2 && <div className={UI.CH.toast}>兩次必須選不同玩家</div>}
             <button className={UI.CH.btn + ' w-full'} disabled={!ok} onClick={() => ans({ guesses: [{ targetId: t1, value: n1 }, { targetId: t2, value: n2 }] })}>確定</button>
+        </Modal>
+    );
+}
+function KuchisakePlaceDialog({ g, pr, ans }) {
+    const [sel, setSel] = useState(pr.hits.map(h => h.card.uid));
+    const toggle = u => setSel(s => s.includes(u) ? s.filter(x => x !== u) : [...s, u]);
+    return (
+        <Modal title="裂口女：放置猜中的牌">
+            <div className={UI.CH.m04}>可選擇把猜中的牌放到自己面前（被猜中的玩家會抽牌補回）。點選要放置的牌，不選＝不放置。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                {pr.hits.map(h => (
+                    <div key={h.card.uid} className="text-center">
+                        <div className={UI.CH.m04}>{g.players[h.targetId].name}</div>
+                        <SmallCard c={h.card} hl={sel.includes(h.card.uid)} onClick={() => toggle(h.card.uid)} />
+                    </div>
+                ))}
+            </div>
+            <button className={UI.CH.btn + ' w-full mt-2'} onClick={() => ans({ take: sel })}>{sel.length ? `放置 ${sel.length} 張` : '都不放置'}</button>
         </Modal>
     );
 }
@@ -519,7 +537,7 @@ function DeathSwapDialog({ g, pr, ans }) {
     const [di, setDi] = useState(0);
     const [hi, setHi] = useState(0);
     return (
-        <Modal title="閻王：棄牌與手牌交換">
+        <Modal title={(pr.srcName || '閻王') + '：棄牌與手牌交換'}>
             <div className={UI.CH.m04}>選棄牌堆一張與自己手牌一張交換。</div>
             <div className={UI.CH.sectionTitle}>棄牌堆</div>
             <div className={UI.CH.m05 + ' !flex-wrap'}>{g.discard.map((c, i) => <SmallCard key={i} c={c} hl={di === i} onClick={() => setDi(i)} />)}</div>
@@ -550,6 +568,22 @@ function SlipSettleDialog({ g, pr, ans }) {
         </Modal>
     );
 }
+function DiscardPairDialog({ g, pr, ans }) {
+    const [picked, setPicked] = useState([]);
+    const cn = pr.mode === 'blue' ? '藍色' : '紅色';
+    const toggle = id => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : (p.length >= 2 ? [p[1], id] : [...p, id]));
+    return (
+        <Modal title={`【${pr.sourceName}】：選兩位玩家`}>
+            <div className={UI.CH.m04}>選兩位玩家（可選自己），每位各棄掉面前一張{cn}牌。</div>
+            <div className={UI.CH.m05 + ' !flex-wrap'}>
+                {pr.targets.map(id => <button key={id} className={picked.includes(id) ? UI.CH.btn : UI.CH.btnTarget} onClick={() => toggle(id)}>{g.players[id].name}</button>)}
+            </div>
+            <div className={UI.CH.m05}>
+                <button className={UI.CH.btn} disabled={picked.length !== 2} onClick={() => ans({ targetIds: picked })}>確定</button>
+            </div>
+        </Modal>
+    );
+}
 function PromptDialog({ g, pr, dispatch }) {
     const ans = o => dispatch({ type: 'answer', ...o });
     const me = g.players[HUMAN];
@@ -564,7 +598,7 @@ function PromptDialog({ g, pr, dispatch }) {
             return (<Modal title={`【${pr.sourceName}】：選一張棄掉`}><div className={UI.CH.m04}>{pr.mode === 'blue' ? '你面前有多張藍色牌' : pr.mode === 'red' ? '你面前有多張紅色牌' : '你面前有多張同值的' + (pr.mode === 'max' ? '最大' : '最小') + '牌'}，選一張棄掉。</div>
                 <div className={UI.CH.m05 + ' !flex-wrap'}>{pr.options.map(i => <SmallCard key={i} c={me.front[i]} onClick={() => ans({ index: i })} />)}</div></Modal>);
         case 'compareTarget':
-            return (<Modal title={pr.cardId === 'TROLL' ? '巨魔：比大' : '木乃伊：比小'}><div className={UI.CH.m04}>選一位玩家與你比手牌，{pr.cardId === 'TROLL' ? '小者輸' : '大者輸'}（輸家把手牌放到贏家面前並補抽 1 張）。</div>
+            return (<Modal title={({ TROLL: '巨魔：比大', MUMMY: '木乃伊：比大', GHOST: '幽靈：比小' })[pr.cardId] || '比手牌'}><div className={UI.CH.m04}>選一位玩家與你比手牌，{(pr.cardId === 'TROLL' || pr.cardId === 'MUMMY') ? '小者輸' : '大者輸'}（輸家把手牌放到贏家面前並補抽 1 張）。</div>
                 <PlayerBtns g={g} ids={pr.targets} onPick={id => ans({ targetId: id })} /></Modal>);
         case 'zombieTarget':
             return (<Modal title="喪屍的啃咬"><div className={UI.CH.m04}>選一位玩家（可選自己），棄掉他面前的一張牌；選自己時不能棄剛打出的牌。</div>
@@ -596,6 +630,7 @@ function PromptDialog({ g, pr, dispatch }) {
         }
         case 'skeletonGuess': return <SkeletonDialog g={g} pr={pr} ans={ans} />;
         case 'hellLord': return <HellLordDialog g={g} pr={pr} ans={ans} />;
+        case 'kuchisakePlace': return <KuchisakePlaceDialog g={g} pr={pr} ans={ans} />;
         case 'seaMonster': {
             const top = g.deck[g.deck.length - 1];
             return (<Modal title="海怪查看牌堆頂"><div className={UI.CH.m04}>牌堆頂是：</div>
@@ -645,13 +680,7 @@ function PromptDialog({ g, pr, dispatch }) {
         case 'jokerPick':
             return (<Modal title="小丑的效果"><div className={UI.CH.m04}>選一張同色牌，發動它的效果（先列其他玩家）。</div>
                 <FrontPicker g={g} entries={[...pr.options].sort((a, b) => (a.playerId === HUMAN) - (b.playerId === HUMAN))} onPick={(pid, index) => ans({ targetId: pid, index })} /></Modal>);
-        case 'ghostMove':
-        case 'ghostSettle': {
-            const entries = g.players.flatMap(p => p.front.map((_, index) => ({ playerId: p.id, index })));
-            return (<Modal title="幽靈：移動一張牌"><div className={UI.CH.m04}>選任一玩家面前的一張牌，移到自己面前。<span className="text-emerald-300">綠框＝移過來後會額外叫糊</span></div>
-                <FrontPicker g={g} previewAdd entries={entries} onPick={(pid, index) => ans({ targetId: pid, index })} />
-                {pr.type === 'ghostSettle' && <button className={UI.CH.btnGhost + ' w-full mt-2'} onClick={() => ans({ skip: true })}>放棄移動</button>}</Modal>);
-        }
+        case 'discardPair': return <DiscardPairDialog g={g} pr={pr} ans={ans} />;
         case 'headlessSteal': {
             const opts = pr.options || [];
             return (<Modal title="無頭騎士：取回南瓜王">
@@ -1320,7 +1349,7 @@ function Table({ g, dispatch, onNew, onNext, speed, setSpeed, toast, initialUi, 
                 </Modal>
             )}
             {g.prompt && g.prompt.playerId === HUMAN && !g.gameOver && (
-                <BackCtx.Provider value={canUndo && !['minotaurSwap', 'seaMonster', 'ghostMove', 'ghostSettle', 'frankenstein'].includes(g.prompt.type) ? () => { patch({ sel: null, modal: null }); onUndo(); } : null}>
+                <BackCtx.Provider value={canUndo && !['minotaurSwap', 'seaMonster', 'frankenstein'].includes(g.prompt.type) ? () => { patch({ sel: null, modal: null }); onUndo(); } : null}>
                     <PromptDialog g={g} pr={g.prompt} dispatch={dispatch} />
                 </BackCtx.Provider>)}
             {g.gameOver && g.settlement && !ui.settleDone && <SettlementAnim g={g} speed={speed} onDone={() => patch({ settleDone: true })} />}
